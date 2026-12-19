@@ -2,12 +2,22 @@
 
 Application Android native de la famille JellyH, réservée à la musique. Elle s’installe à côté de JellyH sans modifier l’application ni le serveur. Elle nécessite un compte sur un serveur Jellyfin.
 
-## Version 0.1.0
+**[Télécharger l’APK 0.2.0](https://github.com/gringo1er-rgb/jellyh-music/releases/download/v0.2.0/JellyH-Music-0.2.0.apk)** · [Toutes les versions](https://github.com/gringo1er-rgb/jellyh-music/releases)
+
+## Version 0.2.0
+
+- **Minuterie** (icône horloge) : coupe la musique au bout de 1 à 90 minutes, même quand l’application est en arrière-plan. La position de lecture est conservée.
+- **Tuile de démarrage** : l’application ouvre **Titres** par défaut. Le réglage permet de choisir Albums, Artistes, Titres, Playlists, Favoris ou Récents. La version s’affiche en petit sous le nom.
+- **Dossier de téléchargement** : les comptes autorisés à télécharger par Jellyfin peuvent sélectionner un dossier accessible en lecture et écriture dans Android. Le changement s’applique aux prochains téléchargements ; les précédents restent lisibles à leur emplacement.
+- **Supprimer du serveur** : le menu `⋮` apparaît pour les morceaux que le compte est autorisé à supprimer. Après confirmation, Jellyfin supprime le titre et son fichier pour tous les utilisateurs. Ce n’est pas la même chose que supprimer une copie hors ligne.
+- Mise à jour possible sans désinstaller la version 0.1.0.
+
+## Fonctions de base
 
 - Bibliothèque : albums avec pochettes, artistes, titres, playlists et albums récemment ajoutés.
 - Recherche, favoris synchronisés avec Jellyfin et lecture dans l’ordre ou en aléatoire.
 - Mini-lecteur, file d’attente, répétition et lecture en arrière-plan avec commandes multimédias Android.
-- Téléchargement de titres, d’albums et de playlists, conservés dans le stockage privé de l’application et accessibles sous **Hors ligne**. La permission de téléchargement doit être activée pour le compte Jellyfin.
+- Téléchargement de titres, d’albums et de playlists, accessibles sous **Hors ligne**. Sans dossier choisi, l’application utilise son stockage privé.
 
 Android 8 et versions suivantes. Saisissez l’adresse de votre serveur et vos identifiants Jellyfin. Utilisez HTTPS sur Internet (HTTP est possible sur un réseau de confiance). La lecture est directe, sans transcodage demandé au serveur dans cette version.
 
@@ -20,3 +30,7 @@ JDK 17, Gradle 8.11.1 et Android SDK 36. La version installable en développemen
 `tests/jellyfin_fixture.py` initialise exclusivement un Jellyfin de test vierge. Monter des fichiers audio avec les métadonnées `Observatoire`, `01 Horizon` et `02 Orbite` dans `/media`, et exposer le conteneur sur `127.0.0.1:18097`. Le port est relié à un émulateur via `adb reverse tcp:18097 tcp:18097` ; ne jamais utiliser ses identifiants de test sur un serveur réel.
 
 Installer l’APK sur l’émulateur puis exécuter `tests/smoke.py` avec `JHM_TEST_URL`, `JHM_TEST_USER`, `JHM_TEST_PASS` et éventuellement `JHM_SERIAL` et `ADB`. Le test efface **uniquement** les données de `app.jellyh.music` sur l’émulateur désigné et coupe le tunnel pour contrôler la lecture sans serveur.
+
+`tests/update.py startup` et `tests/update.py timer` vérifient l’écran initial et l’expiration de la minuterie. Pour tester une mise à jour, amorcer un téléchargement avec la 0.1.0, installer la nouvelle version avec `adb install -r`, ouvrir le sélecteur via `tests/update.py storage_entry`, choisir un sous-dossier `Music/JHM_Offline_Test`, puis lancer `tests/update.py storage_download`. Le test de suppression (`limited_deletion`) exige un serveur jetable avec un volume `/media` inscriptible et le compte de test `musiclimited` ; il supprime réellement le fichier de test `02 Orbite` de ce volume. `rights` vérifie le compte sans droits `musicread` (`JHM_READ_USER` et `JHM_READ_PASS`).
+
+[Licences des bibliothèques embarquées](THIRD-PARTY-NOTICES.md)

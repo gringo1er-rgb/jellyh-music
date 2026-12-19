@@ -33,8 +33,9 @@ final class Jellyfin {
             .connectTimeout(8, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build();
     private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
     private static final String KEY = "jellyh-music-session";
-    private static final String FIELDS = "DateCreated,ChildCount";
+    private static final String FIELDS = "DateCreated,ChildCount,CanDownload,CanDelete";
     final String base, user, name, token, device, serverId;
+    volatile boolean downloadsAllowed;
 
     private Jellyfin(String base, String user, String name, String token, String device, String serverId) {
         this.base = base; this.user = user; this.name = name; this.token = token; this.device = device; this.serverId = serverId;
@@ -71,6 +72,7 @@ final class Jellyfin {
         String serverId = response.optString("ServerId", profile.optString("ServerId", connection.base));
         if (serverId.isEmpty()) serverId = connection.base;
         Jellyfin api = new Jellyfin(connection.base, profile.getString("Id"), profile.optString("Name", username), token, deviceId, serverId);
+        api.downloadsAllowed = allowsDownload(profile);
         api.save(context);
         return api;
     }
@@ -111,12 +113,27 @@ final class Jellyfin {
         prefs(c).edit().remove("secret").remove("iv").remove("server").remove("user").remove("name").apply();
     }
 
+    private static boolean allowsDownload(JSONObject profile) {
+        JSONObject policy = profile.optJSONObject("Policy");
+        return policy != null && policy.optBoolean("EnableContentDownloading", false);
+    }
+
+    boolean currentDownloadRight() throws Exception {
+        JSONObject profile = json("GET", "/Users/Me", null);
+        return user.equals(profile.optString("Id")) && allowsDownload(profile);
+    }
+
     String authorization() {
         return "MediaBrowser Client=\"JellyH Music\", Device=\"Android\", DeviceId=\"" + quoted(device)
                 + "\", Version=\"" + BuildConfig.VERSION_NAME + "\"" + (token.isEmpty() ? "" : ", Token=\"" + quoted(token) + "\"");
     }
 
     private static String quoted(String value) { return value.replace("\\", "").replace("\"", "").replaceAll("[^\\x20-\\x7e]", ""); }
+
+    private static final class HttpFailure extends IOException {
+        final int status;
+        HttpFailure(int status, String message) { super(message); this.status = status; }
+    }
 
     private Response request(String method, String path, JSONObject body) throws IOException {
         Request.Builder b = new Request.Builder().url(base + path).header("Authorization", authorization());
@@ -126,8 +143,8 @@ final class Jellyfin {
         Response r = HTTP.newCall(b.build()).execute();
         if (r.isSuccessful()) return r;
         int code = r.code(); r.close();
-        if (code == 401) throw new IOException(token.isEmpty() ? "Identifiants refusés par Jellyfin." : "Session expirée. Reconnectez-vous dans les réglages.");
-        if (code == 403) throw new IOException("Ce compte Jellyfin n’a pas l’autorisation requise.");
+        if (code == 401) throw new HttpFailure(code, token.isEmpty() ? "Identifiants refusés par Jellyfin." : "Session expirée. Reconnectez-vous dans les réglages.");
+        if (code == 403) throw new HttpFailure(code, "Ce compte Jellyfin n’a pas l’autorisation requise.");
         if (code >= 300 && code < 400) throw new IOException("Le serveur redirige la requête. Saisissez son adresse finale.");
         throw new IOException("Jellyfin a répondu avec l’erreur " + code + ".");
     }
@@ -182,6 +199,29 @@ final class Jellyfin {
         json(enabled ? "POST" : "DELETE", "/UserFavoriteItems/" + Uri.encode(item.id) + query("userId", user), null);
     }
 
+    private Item findAudio(String id) throws Exception {
+        String path = "/Items" + query("ids", id, "userId", user, "recursive", "true", "includeItemTypes", "Audio", "fields", "CanDelete");
+        for (Item match : page(json("GET", path, null), 0, 1, true).items) if (id.equals(match.id)) return match;
+        return null;
+    }
+
+    void deleteAudio(Item item) throws Exception {
+        if (!item.audio() || !item.canDelete || !item.id.matches("(?i)([a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})"))
+            throw new IOException("Ce titre ne peut pas être supprimé.");
+        Item current = findAudio(item.id);
+        if (current == null || !current.canDelete) throw new IOException("Ce compte ne peut plus supprimer ce titre dans Jellyfin.");
+        try (Response response = request("DELETE", "/Items/" + Uri.encode(item.id), null)) {
+            if (response.code() != 204) throw new IOException("Jellyfin n’a pas confirmé la suppression.");
+        } catch (HttpFailure e) {
+            if (e.status == 401 || e.status == 403) throw new IOException("Jellyfin a refusé la suppression de ce titre.");
+            throw e;
+        }
+        try {
+            if (findAudio(item.id) == null) return;
+        } catch (Exception e) { throw new IOException("Suppression demandée ; impossible de vérifier le résultat auprès de Jellyfin.", e); }
+        throw new IOException("Le titre apparaît encore sur le serveur. Actualisez la bibliothèque.");
+    }
+
     void logout() { try (Response ignored = request("POST", "/Sessions/Logout", null)) {} catch (IOException ignored) {} }
 
     String stream(Item item) { return base + "/Audio/" + Uri.encode(item.id) + "/stream?static=true"; }
@@ -200,14 +240,21 @@ final class Jellyfin {
         }
     }
 
-    void download(Item item, File temp) throws IOException {
+    interface DownloadTarget { OutputStream open(String mime) throws IOException; }
+
+    void download(Item item, DownloadTarget target) throws IOException {
         try (Response r = request("GET", "/Items/" + Uri.encode(item.id) + "/Download", null);
-             InputStream in = Objects.requireNonNull(r.body()).byteStream(); FileOutputStream out = new FileOutputStream(temp)) {
-            byte[] buf = new byte[65536]; long count = 0; int n;
-            while ((n = in.read(buf)) != -1) { out.write(buf, 0, n); count += n; }
-            long expected = r.body().contentLength();
-            if (count == 0 || (expected >= 0 && count != expected)) throw new IOException("Téléchargement incomplet.");
-            out.getFD().sync();
+             InputStream in = Objects.requireNonNull(r.body()).byteStream()) {
+            MediaType contentType = r.body().contentType();
+            if (contentType != null && ("text".equals(contentType.type()) || "json".equals(contentType.subtype())))
+                throw new IOException("Le serveur n’a pas envoyé de fichier audio.");
+            String mime = contentType == null ? "application/octet-stream" : contentType.type() + "/" + contentType.subtype();
+            try (OutputStream out = target.open(mime)) {
+                byte[] buf = new byte[65536]; long count = 0; int n;
+                while ((n = in.read(buf)) != -1) { out.write(buf, 0, n); count += n; }
+                long expected = r.body().contentLength();
+                if (count == 0 || (expected >= 0 && count != expected)) throw new IOException("Téléchargement incomplet.");
+            }
         }
     }
 
@@ -229,11 +276,14 @@ final class Jellyfin {
 
     static final class Item {
         final JSONObject json;
-        final String id, title, type, artist, album, artId, artTag;
+        final String id, title, type, artist, album, artId, artTag, container;
         final long duration; final int year;
+        final boolean canDownload, canDelete;
         boolean starred;
         Item(JSONObject row) {
             json = row; id = row.optString("Id"); title = row.optString("Name", "Sans titre"); type = row.optString("Type");
+            container = row.optString("Container", "");
+            canDownload = row.optBoolean("CanDownload", false); canDelete = row.optBoolean("CanDelete", false);
             album = row.optString("Album", ""); year = row.optInt("ProductionYear", 0); duration = row.optLong("RunTimeTicks", 0) / 10000;
             JSONArray artists = row.optJSONArray("Artists");
             ArrayList<String> names = new ArrayList<>();

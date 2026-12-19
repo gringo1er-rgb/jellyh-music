@@ -15,6 +15,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.DocumentsContract;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -56,6 +57,10 @@ public final class MusicActivity extends Activity {
     private static final int BG = 0xff11131c, SURFACE = 0xff1a1d2b, RAISED = 0xff23273a, BORDER = 0xff32374d;
     private static final int TEXT = 0xfff6f2ff, DIM = 0xffb6b5cc, ACCENT = 0xffc6b4ff, INK = 0xff241a45;
     private static final int PAGE = 42;
+    private static final String[] TILES = {"Albums", "Artistes", "Titres", "Playlists", "Favoris", "Récents"};
+    private static final String[] TILE_FILTERS = {"MusicAlbum", "MusicArtist", "Audio", "Playlist", "favorites", "recent"};
+    private static final int DEFAULT_TILE = 2;
+    private static final int PICK_FOLDER = 301;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService work = Executors.newFixedThreadPool(3);
     private final ExecutorService images = Executors.newFixedThreadPool(3);
@@ -64,13 +69,15 @@ public final class MusicActivity extends Activity {
         @Override protected int sizeOf(String key, Bitmap value) { return value.getAllocationByteCount(); }
     };
     private final Set<String> downloading = new HashSet<>();
+    private final Set<String> deleting = new HashSet<>();
+    private final Set<String> deleted = new HashSet<>();
     private final ArrayList<Screen> history = new ArrayList<>();
     private final ArrayList<Jellyfin.Item> queueItems = new ArrayList<>();
     private Jellyfin api;
     private Downloads downloads;
     private LinearLayout root, body, results, miniSlot;
     private ScrollView scroll;
-    private TextView toggle, time;
+    private TextView toggle, time, timerButton;
     private SeekBar seek;
     private boolean seeking, showPlayerOnStart;
     private Screen view;
@@ -78,6 +85,8 @@ public final class MusicActivity extends Activity {
     private MediaController player;
     private Jellyfin.Item miniItem;
     private Runnable searchTask;
+    private String pickerAccount;
+    private boolean rightsKnown, rightsPending;
 
     private static final class Screen {
         final String kind; final Jellyfin.Item item;
@@ -92,12 +101,13 @@ public final class MusicActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        pickerAccount = state == null ? null : state.getString("pickerAccount");
         showPlayerOnStart = "app.jellyh.music.PLAYER".equals(getIntent().getAction());
         api = Jellyfin.restore(this);
         if (api == null) renderLogin();
         else {
             downloads = new Downloads(this, api);
-            view = new Screen("library"); render();
+            view = libraryHome(); render();
         }
         SessionToken token = new SessionToken(this, new ComponentName(this, MusicService.class));
         future = new MediaController.Builder(this, token).buildAsync();
@@ -132,6 +142,10 @@ public final class MusicActivity extends Activity {
         @Override public void run() { syncPlayback(); main.postDelayed(this, 1500); }
     };
     @Override protected void onStart() { super.onStart(); main.post(ticker); }
+    @Override protected void onResume() { super.onResume(); refreshRights(); }
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state); state.putString("pickerAccount", pickerAccount);
+    }
     @Override protected void onStop() { main.removeCallbacks(ticker); super.onStop(); }
     @Override protected void onDestroy() {
         main.removeCallbacksAndMessages(null);
@@ -184,7 +198,7 @@ public final class MusicActivity extends Activity {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(width), dp(height)); lp.leftMargin = dp(margin); target.addView(child, lp);
     }
     private void startRoot() {
-        miniSlot = null; miniItem = null; toggle = null; seek = null; time = null; seeking = false;
+        miniSlot = null; miniItem = null; toggle = null; seek = null; time = null; timerButton = null; seeking = false;
         root = column(); root.setBackgroundColor(BG); root.setFocusableInTouchMode(true);
         setContentView(root);
     }
@@ -209,6 +223,18 @@ public final class MusicActivity extends Activity {
         if (f != null) getSystemService(InputMethodManager.class).hideSoftInputFromWindow(f.getWindowToken(), 0);
     }
     private void navigate(Screen next) { hideKeyboard(); history.clear(); view = next; render(); }
+    private int startupTile() {
+        int tile = Jellyfin.prefs(this).getInt("startup-tile", DEFAULT_TILE);
+        return tile >= 0 && tile < TILES.length ? tile : DEFAULT_TILE;
+    }
+    private Screen libraryHome() {
+        Screen home = new Screen("library"); home.filter = TILE_FILTERS[startupTile()]; return home;
+    }
+    private TextView versionBadge() {
+        TextView version = single("v" + BuildConfig.VERSION_NAME, 10, DIM, false);
+        version.setContentDescription("version " + BuildConfig.VERSION_NAME);
+        return version;
+    }
     private void open(Screen next) {
         hideKeyboard(); if (view != null) { view.scrollY = scroll == null ? 0 : scroll.getScrollY(); history.add(view); }
         view = next; render();
@@ -226,7 +252,10 @@ public final class MusicActivity extends Activity {
     private void renderLogin() {
         view = null; startRoot(); scrollBody();
         gap(body, 30); body.addView(logo(65)); gap(body, 21);
-        overline(body, "JELLYH  /  ANDROID"); gap(body, 7);
+        LinearLayout signature = row();
+        TextView platform = single("JELLYH  /  ANDROID", 11, ACCENT, true);
+        platform.setLetterSpacing(0.17f); signature.addView(platform); TextView version = versionBadge(); pad(version, 8, 0, 0, 0);
+        signature.addView(version); full(body, signature); gap(body, 7);
         heading(body, "JellyH Music", "Votre bibliothèque Jellyfin, rien que la musique."); gap(body, 16);
         overline(body, "CONNEXION AU SERVEUR"); gap(body, 10);
         EditText server = field("Adresse du serveur", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
@@ -241,7 +270,8 @@ public final class MusicActivity extends Activity {
             hideKeyboard(); control[0].setEnabled(false); control[0].setText("Connexion…"); message.setText("Connexion à Jellyfin…");
             String address = server.getText().toString(), name = username.getText().toString(), password = pw.getText().toString();
             async(work, () -> Jellyfin.login(this, address, name, password), a -> {
-                pw.setText(""); api = a; downloads = new Downloads(this, api); navigate(new Screen("library"));
+                pw.setText(""); api = a; downloads = new Downloads(this, api); rightsKnown = false; rightsPending = false;
+                navigate(libraryHome()); refreshRights();
             }, err -> { message.setText(errorText(err)); control[0].setEnabled(true); control[0].setText("Se connecter"); });
         });
         full(body, control[0]); gap(body, 13); full(body, message);
@@ -252,8 +282,14 @@ public final class MusicActivity extends Activity {
         if (!history.isEmpty()) { fixed(bar, smallButton("‹", "Retour", this::onBackPressed), 45, 45, 0); }
         else bar.addView(logo(31));
         TextView brand = single("JELLYH MUSIC", 13, TEXT, true); brand.setLetterSpacing(0.15f);
-        inline(bar, brand, 1, 10);
-        if (!s.kind.equals("settings")) fixed(bar, smallButton("⚙", "Réglages", () -> open(new Screen("settings"))), 45, 45, 7);
+        LinearLayout lockup = column(); full(lockup, brand); full(lockup, versionBadge());
+        inline(bar, lockup, 1, 10);
+        timerButton = smallButton("◷", "Minuterie", this::timerDialog);
+        fixed(bar, timerButton, 49, 45, 6);
+        syncTimer();
+        if (!s.kind.equals("settings")) fixed(bar, smallButton("⚙", "Réglages", () -> {
+            open(new Screen("settings")); refreshRights();
+        }), 45, 45, 7);
         full(root, bar);
     }
 
@@ -261,7 +297,7 @@ public final class MusicActivity extends Activity {
         miniSlot = column(); full(root, miniSlot);
         if (s.kind.equals("player") || s.kind.equals("queue")) return;
         LinearLayout bar = row(); pad(bar, 12, 4, 12, 7); bar.setBackgroundColor(SURFACE);
-        nav(bar, "▤", "Albums", "library", s.kind.equals("library") || s.kind.equals("detail"));
+        nav(bar, "▤", "Bibliothèque", "library", s.kind.equals("library") || s.kind.equals("detail"));
         nav(bar, "⌕", "Recherche", "search", s.kind.equals("search"));
         nav(bar, "↓", "Hors ligne", "offline", s.kind.equals("offline")); full(root, bar);
     }
@@ -270,7 +306,7 @@ public final class MusicActivity extends Activity {
         TextView glyph = label(icon, 19, selected ? ACCENT : DIM, true); glyph.setGravity(Gravity.CENTER); tab.addView(glyph);
         TextView title = label(name, 12, selected ? ACCENT : DIM, selected); title.setGravity(Gravity.CENTER); tab.addView(title);
         tab.setContentDescription(name); tab.setSelected(selected);
-        action(tab, selected ? RAISED : SURFACE, 14, 0, () -> navigate(new Screen(id))); inline(bar, tab, 1, 3);
+        action(tab, selected ? RAISED : SURFACE, 14, 0, () -> navigate(id.equals("library") ? libraryHome() : new Screen(id))); inline(bar, tab, 1, 3);
     }
 
     private void render() {
@@ -294,10 +330,8 @@ public final class MusicActivity extends Activity {
         overline(body, "VOTRE COLLECTION"); gap(body, 5);
         heading(body, "Bibliothèque", "Albums, artistes et morceaux de votre serveur.");
         LinearLayout tabs = row();
-        String[] names = {"Albums", "Artistes", "Titres", "Playlists", "Favoris", "Récents"};
-        String[] filters = {"MusicAlbum", "MusicArtist", "Audio", "Playlist", "favorites", "recent"};
-        for (int i = 0; i < names.length; i++) {
-            String f = filters[i]; TextView v = button(names[i], null, s.filter.equals(f), () -> {
+        for (int i = 0; i < TILES.length; i++) {
+            String f = TILE_FILTERS[i]; TextView v = button(TILES[i], null, s.filter.equals(f), () -> {
                 if (!s.filter.equals(f)) { s.filter = f; reset(s); s.scrollY = 0; render(); }
             });
             inline(tabs, v, 1, i % 3 == 0 ? 0 : 7);
@@ -324,8 +358,15 @@ public final class MusicActivity extends Activity {
     }
     private void offlineScreen(Screen s) {
         overline(body, "SUR CET APPAREIL"); gap(body, 5); heading(body, "Téléchargements", "À écouter sans connexion au serveur.");
-        s.entries.clear(); s.entries.addAll(downloads.all()); s.loaded = true;
-        attachResults(s);
+        results = column(); full(body, results); loadOffline(s);
+    }
+    private void loadOffline(Screen s) {
+        Downloads store = downloads; s.loading = true; renderResults(s);
+        async(work, store::all, entries -> {
+            if (downloads != store) return;
+            s.entries.clear(); s.entries.addAll(entries); s.loading = false; s.loaded = true;
+            if (view == s) renderResults(s);
+        }, e -> { s.loading = false; if (view == s) { renderResults(s); toast(errorText(e)); } });
     }
     private void detailScreen(Screen s) {
         Jellyfin.Item item = s.item;
@@ -342,8 +383,10 @@ public final class MusicActivity extends Activity {
             inline(actions, button(item.type.equals("Playlist") ? "Lire la playlist" : "Lire l’album", null, true, () -> playAll(s, false)), 1, 0);
             inline(actions, button("Aléatoire", null, false, () -> playAll(s, true)), 0.70f, 7);
             full(body, actions); gap(body, 5);
-            full(body, button(item.type.equals("Playlist") ? "Télécharger la playlist" : "Télécharger l’album", null, false,
-                    () -> allTracks(s, tracks -> saveTracks(tracks, null)))); gap(body, 9);
+            if (api.downloadsAllowed) {
+                full(body, button(item.type.equals("Playlist") ? "Télécharger la playlist" : "Télécharger l’album", null, false,
+                        () -> allTracks(s, tracks -> saveTracks(tracks, s)))); gap(body, 9);
+            }
         }
         attachResults(s);
     }
@@ -372,7 +415,8 @@ public final class MusicActivity extends Activity {
         Jellyfin server = api; s.loading = true; s.error = null; renderResults(s);
         async(work, () -> fetch(server, s, start, PAGE, term, filter), page -> {
             if (generation != s.generation) return;
-            s.loading = false; s.loaded = true; s.more = page.more; s.offset = page.next; s.entries.addAll(page.items);
+            s.loading = false; s.loaded = true; s.more = page.more; s.offset = page.next;
+            for (Jellyfin.Item item : page.items) if (!deleted.contains(item.id)) s.entries.add(item);
             if (view == s) renderResults(s);
         }, error -> {
             if (generation != s.generation) return;
@@ -445,14 +489,58 @@ public final class MusicActivity extends Activity {
             action(star, SURFACE, 11, 0, () -> favorite(s, item, star)); star.setTextColor(ACCENT);
             fixed(cell, star, 44, 48, 0);
         }
-        if (item.audio()) {
-            boolean local = downloads.has(item.id), busy = downloading.contains(item.id);
+        boolean local = item.audio() && downloads.has(item.id), busy = downloading.contains(item.id);
+        if (item.audio() && (local || busy || (!s.kind.equals("offline") && api.downloadsAllowed && item.canDownload))) {
             TextView save = smallButton(local ? "✓" : busy ? "…" : "↓", downloadLabel(item, local, busy), () -> {
                 if (downloads.has(item.id)) askRemove(s, item); else if (!downloading.contains(item.id)) saveTracks(java.util.Collections.singletonList(item), s);
             });
             if (local) save.setTextColor(ACCENT); fixed(cell, save, 46, 48, 3);
         }
+        if (!s.kind.equals("offline") && item.audio() && item.canDelete) {
+            TextView actions = smallButton("⋮", "Actions pour " + item.title, () -> titleActions(item));
+            actions.setEnabled(!deleting.contains(item.id)); fixed(cell, actions, 43, 48, 3);
+        }
         full(target, cell); gap(target, 5);
+    }
+
+    private void titleActions(Jellyfin.Item item) {
+        if (!item.canDelete || deleting.contains(item.id) || deleted.contains(item.id)) return;
+        new AlertDialog.Builder(this).setTitle(item.title).setItems(new String[]{"Supprimer du serveur…"}, (d, w) -> confirmDelete(item))
+                .setNegativeButton("Annuler", null).show();
+    }
+
+    private void confirmDelete(Jellyfin.Item item) {
+        String message = "« " + item.title + " » sera supprimé de la bibliothèque Jellyfin et du disque du serveur pour tous les utilisateurs. Cette action est irréversible.";
+        if (downloads.has(item.id)) message += " La copie hors ligne sur cet appareil est conservée.";
+        new AlertDialog.Builder(this).setTitle("Supprimer définitivement du serveur ?").setMessage(message)
+                .setNegativeButton("Annuler", null).setPositiveButton("Supprimer définitivement", (d, w) -> {
+                    Jellyfin server = api;
+                    if (server == null || deleted.contains(item.id) || !deleting.add(item.id)) return;
+                    if (isCatalog(view)) renderResults(view);
+                    async(work, () -> { server.deleteAudio(item); return true; }, success -> {
+                        if (api != server) return;
+                        deleting.remove(item.id); deleted.add(item.id);
+                        if (player != null) {
+                            for (int i = player.getMediaItemCount() - 1; i >= 0; i--) {
+                                if (item.id.equals(player.getMediaItemAt(i).mediaId)) {
+                                    if (i < queueItems.size() && item.id.equals(queueItems.get(i).id)) queueItems.remove(i);
+                                    player.removeMediaItem(i);
+                                }
+                            }
+                        }
+                        for (Screen past : history) if (isCatalog(past)) reset(past);
+                        if (isCatalog(view)) { reset(view); if (view.kind.equals("search") && view.term.isEmpty()) renderResults(view); else load(view); }
+                        toast("Titre supprimé du serveur.");
+                    }, failure -> {
+                        if (api != server) return;
+                        deleting.remove(item.id); if (isCatalog(view)) renderResults(view);
+                        toast(errorText(failure));
+                    });
+                }).show();
+    }
+
+    private boolean isCatalog(Screen s) {
+        return s != null && (s.kind.equals("library") || s.kind.equals("detail") || s.kind.equals("search"));
     }
     private String favoriteLabel(Jellyfin.Item item) { return (item.starred ? "Retirer des favoris : " : "Favori : ") + item.title; }
     private String downloadLabel(Jellyfin.Item item, boolean exists, boolean busy) {
@@ -476,7 +564,7 @@ public final class MusicActivity extends Activity {
                 if (!page.more || page.next <= start) return tracks;
                 start = page.next;
             }
-        }, items -> { if (api == server && view == s) then.accept(items); }, e -> toast(errorText(e)));
+        }, items -> { if (api == server && view == s) { items.removeIf(i -> deleted.contains(i.id)); then.accept(items); } }, e -> toast(errorText(e)));
     }
     private void playAll(Screen s, boolean random) { allTracks(s, tracks -> play(tracks, 0, random, false)); }
     private void play(List<Jellyfin.Item> tracks, int position, boolean random, boolean offline) {
@@ -486,9 +574,9 @@ public final class MusicActivity extends Activity {
         if (random) java.util.Collections.shuffle(ordered);
         ArrayList<MediaItem> media = new ArrayList<>(); queueItems.clear();
         for (Jellyfin.Item item : ordered) {
-            boolean local = downloads.has(item.id);
-            if (offline && !local) continue;
-            Uri source = local ? Uri.fromFile(downloads.audio(item.id)) : Uri.parse(api.stream(item));
+            Uri local = downloads.source(item.id, false);
+            if (offline && local == null) continue;
+            Uri source = local != null ? local : Uri.parse(api.stream(item));
             MediaMetadata.Builder metadata = new MediaMetadata.Builder().setTitle(item.title).setArtist(item.artist).setAlbumTitle(item.album);
             File art = downloads.art(item.id);
             if (art.isFile()) metadata.setArtworkUri(Uri.fromFile(art));
@@ -502,39 +590,53 @@ public final class MusicActivity extends Activity {
     }
     private void saveTracks(List<Jellyfin.Item> tracks, Screen from) {
         Jellyfin server = api; Downloads store = downloads;
+        if (!server.downloadsAllowed) { toast("Ce compte Jellyfin ne peut pas télécharger de musique."); return; }
+        Uri destination = store.target();
         List<Jellyfin.Item> pending = new ArrayList<>();
-        for (Jellyfin.Item i : tracks) if (i.audio() && !store.has(i.id) && downloading.add(i.id)) pending.add(i);
-        if (pending.isEmpty()) { toast("Aucun nouveau morceau à télécharger."); return; }
+        int forbidden = 0;
+        for (Jellyfin.Item i : tracks) if (i.audio()) {
+            if (!i.canDownload) { forbidden++; continue; }
+            if (!store.has(i.id) && downloading.add(i.id)) pending.add(i);
+        }
+        if (pending.isEmpty()) { toast(forbidden > 0 ? "Aucun nouveau morceau autorisé au téléchargement." : "Aucun nouveau morceau à télécharger."); return; }
         if (from != null && view == from) renderResults(from);
         toast(pending.size() == 1 ? "Téléchargement du morceau…" : "Téléchargement de " + pending.size() + " morceaux…");
+        final int skipped = forbidden;
         saves.submit(() -> {
             int saved = 0; String failure = "";
+            boolean permitted = false;
+            try {
+                permitted = server.currentDownloadRight();
+                if (!permitted) failure = "Ce compte Jellyfin ne peut pas télécharger de musique.";
+            } catch (Exception e) { failure = errorText(e); }
             for (Jellyfin.Item i : pending) {
-                try { store.save(server, i); saved++; }
+                try { if (permitted) { store.save(server, i, destination); saved++; } }
                 catch (Exception e) { failure = errorText(e); }
                 main.post(() -> {
                     if (isDestroyed()) return;
                     if (api == server) {
                         downloading.remove(i.id);
                         if (view != null && (view.kind.equals("detail") || view.kind.equals("library") || view.kind.equals("search"))) renderResults(view);
-                        if (view != null && view.kind.equals("offline")) { view.entries.clear(); view.entries.addAll(store.all()); renderResults(view); }
+                        if (view != null && view.kind.equals("offline")) loadOffline(view);
                     }
                 });
-                store.saveArt(server, i);
+                if (permitted) store.saveArt(server, i);
             }
             final String result = failure.isEmpty() ? (saved == 1 ? "Morceau disponible hors ligne." : saved + " morceaux disponibles hors ligne.")
                     : saved + "/" + pending.size() + " enregistré(s). " + failure;
-            main.post(() -> { if (!isDestroyed() && api == server) toast(result); });
+            main.post(() -> { if (!isDestroyed() && api == server) {
+                toast(result + (skipped > 0 ? " " + skipped + " non autorisé(s)." : "")); refreshRights();
+            } });
         });
     }
     private void askRemove(Screen s, Jellyfin.Item item) {
         new AlertDialog.Builder(this).setTitle("Supprimer le téléchargement ?").setMessage(item.title + " restera disponible sur votre serveur.")
                 .setNegativeButton("Annuler", null).setPositiveButton("Supprimer", (d, w) -> {
-                    try {
-                        downloads.remove(item.id);
-                        if (s.kind.equals("offline")) s.entries.remove(item);
-                        renderResults(s);
-                    } catch (IOException e) { toast(errorText(e)); }
+                    Downloads store = downloads;
+                    async(saves, () -> { store.remove(item.id); return true; }, done -> {
+                        if (downloads != store || view != s) return;
+                        if (s.kind.equals("offline")) loadOffline(s); else renderResults(s);
+                    }, e -> toast(errorText(e)));
                 }).show();
     }
 
@@ -653,6 +755,7 @@ public final class MusicActivity extends Activity {
         syncPlayback();
     }
     private void syncPlayback() {
+        syncTimer();
         if (player == null) return;
         if (toggle != null) {
             boolean playing = player.getPlayWhenReady() && player.getPlaybackState() != Player.STATE_ENDED && player.getPlayerError() == null;
@@ -668,19 +771,119 @@ public final class MusicActivity extends Activity {
             if (time != null && !TextUtils.equals(time.getText(), progress)) time.setText(progress);
         }
     }
+    private void syncTimer() {
+        if (timerButton == null) return;
+        long remaining = MusicService.timerRemaining();
+        String text = remaining > 0 ? duration(remaining + 999) : "◷";
+        String desc = remaining > 0 ? "Minuterie active" : "Minuterie";
+        if (TextUtils.equals(text, timerButton.getText()) && TextUtils.equals(desc, timerButton.getContentDescription())) return;
+        timerButton.setText(text); timerButton.setTextSize(remaining > 0 ? 11 : 20);
+        timerButton.setTextColor(remaining > 0 ? ACCENT : TEXT);
+        timerButton.setContentDescription(desc);
+    }
+
+    private void timerDialog() {
+        if (player == null) { toast("Le lecteur démarre. Réessayez dans un instant."); return; }
+        long remaining = MusicService.timerRemaining();
+        String[] times = {"1 minute", "5 minutes", "15 minutes", "30 minutes", "45 minutes", "60 minutes", "90 minutes"};
+        int[] values = {1, 5, 15, 30, 45, 60, 90};
+        AlertDialog.Builder chooser = new AlertDialog.Builder(this).setTitle(remaining > 0
+                ? "Minuterie · " + duration(remaining + 999) + " restantes" : "Arrêter la musique après…")
+                .setItems(times, (dialog, index) -> setTimer(values[index]));
+        if (remaining > 0) chooser.setNeutralButton("Annuler la minuterie", (d, w) -> setTimer(0));
+        chooser.setNegativeButton(remaining > 0 ? "Fermer" : "Annuler", null).show();
+    }
+
+    private void setTimer(int minutes) {
+        if (player == null) return;
+        Bundle args = new Bundle(); args.putInt("minutes", minutes);
+        var result = player.sendCustomCommand(MusicService.SLEEP_TIMER, args);
+        result.addListener(() -> {
+            if (isDestroyed()) return;
+            try {
+                if (result.get().resultCode != androidx.media3.session.SessionResult.RESULT_SUCCESS) throw new IllegalStateException();
+                syncTimer();
+            } catch (Exception e) { toast("La minuterie est indisponible."); }
+        }, main::post);
+    }
+
     private static String duration(long ms) {
         long n = ms / 1_000;
         return n / 60 + ":" + String.format(Locale.ROOT, "%02d", n % 60);
     }
+    private void refreshRights() {
+        Jellyfin server = api;
+        if (server == null || rightsPending) return;
+        rightsPending = true;
+        async(work, server::currentDownloadRight, allowed -> {
+            if (api != server) return;
+            boolean changed = server.downloadsAllowed != allowed;
+            server.downloadsAllowed = allowed;
+            boolean first = !rightsKnown; rightsKnown = true; rightsPending = false;
+            if (view == null) return;
+            if ((changed || first) && view.kind.equals("settings")) render();
+            else if (changed && view.kind.equals("detail")) render();
+            else if (changed && (view.kind.equals("library") || view.kind.equals("search"))) renderResults(view);
+        }, err -> {
+            if (api != server) return;
+            rightsPending = false;
+            if (!rightsKnown) { rightsKnown = true; if (view != null && view.kind.equals("settings")) render(); }
+        });
+    }
+
+    private void pickFolder() {
+        if (!api.downloadsAllowed) return;
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                .addFlags(Downloads.ACCESS | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        Uri current = downloads.target();
+        if (current != null) pick.putExtra(DocumentsContract.EXTRA_INITIAL_URI, current);
+        pickerAccount = downloads.account;
+        try { startActivityForResult(pick, PICK_FOLDER); }
+        catch (android.content.ActivityNotFoundException e) { pickerAccount = null; toast("Aucun sélecteur de dossier Android disponible."); }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != PICK_FOLDER) return;
+        String account = pickerAccount; pickerAccount = null;
+        Jellyfin server = api; Downloads store = downloads;
+        if (resultCode != RESULT_OK || data == null || store == null || !store.account.equals(account)) return;
+        Uri tree = data.getData(); int flags = data.getFlags();
+        async(work, () -> {
+            if (!server.currentDownloadRight()) throw new IOException("Ce compte Jellyfin ne peut pas télécharger de musique.");
+            store.setFolder(tree, flags); return store.folderName();
+        }, name -> { if (downloads == store) { toast("Dossier de téléchargement : " + name); if (view.kind.equals("settings")) render(); } },
+                e -> { if (downloads == store) { toast(errorText(e)); refreshRights(); } });
+    }
+
     private void settings() {
         overline(body, "COMPTE ET SERVEUR"); gap(body, 4); heading(body, "Réglages", "JellyH Music " + BuildConfig.VERSION_NAME);
         info(body, api.name + "\n" + api.base); gap(body, 12);
+        full(body, button("Tuile au démarrage : " + TILES[startupTile()], null, false, () ->
+                new AlertDialog.Builder(this).setTitle("Tuile au démarrage")
+                        .setSingleChoiceItems(TILES, startupTile(), (dialog, index) -> {
+                            Jellyfin.prefs(this).edit().putInt("startup-tile", index).apply();
+                            dialog.dismiss(); render();
+                        }).setNegativeButton("Annuler", null).show()));
+        gap(body, 8);
+        overline(body, "TÉLÉCHARGEMENTS HORS LIGNE"); gap(body, 7);
+        if (api.downloadsAllowed) {
+            info(body, downloads.folderName()); gap(body, 7);
+            full(body, button("Choisir le dossier de téléchargement", null, false, this::pickFolder)); gap(body, 7);
+            if (downloads.target() != null) {
+                full(body, button("Utiliser le stockage privé", null, false, () -> { downloads.usePrivateStorage(); render(); })); gap(body, 7);
+            }
+            full(body, label("Le choix s’applique aux prochains téléchargements. Les titres déjà enregistrés restent à leur emplacement.", 13, DIM, false));
+        } else info(body, rightsKnown ? "Dossier indisponible : ce compte n’a pas l’autorisation de télécharger ou le serveur est inaccessible."
+                : "Vérification des droits Jellyfin…");
+        gap(body, 12);
         if (api.base.startsWith("http://")) { info(body, "Connexion HTTP non chiffrée. Réservez-la à un réseau de confiance."); gap(body, 8); }
         full(body, button("Se déconnecter", null, false, () -> new AlertDialog.Builder(this).setTitle("Se déconnecter de Jellyfin ?")
                 .setMessage("La lecture s’arrête. Vos téléchargements seront de nouveau accessibles après reconnexion au même compte.")
                 .setNegativeButton("Annuler", null).setPositiveButton("Se déconnecter", (dialog, which) -> {
-                    Jellyfin session = api; if (player != null) { player.stop(); player.clearMediaItems(); }
-                    Jellyfin.clear(this); queueItems.clear(); artCache.evictAll(); downloading.clear(); history.clear(); api = null; downloads = null;
+                    Jellyfin session = api; if (player != null) { setTimer(0); player.stop(); player.clearMediaItems(); }
+                    Jellyfin.clear(this); queueItems.clear(); artCache.evictAll(); downloading.clear(); deleting.clear(); deleted.clear();
+                    history.clear(); api = null; downloads = null; rightsKnown = false; rightsPending = false;
                     work.execute(session::logout); renderLogin();
                 }).show()));
     }

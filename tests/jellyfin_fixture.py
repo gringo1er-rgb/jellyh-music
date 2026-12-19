@@ -44,6 +44,13 @@ for i in range(60):
     if {"Observatoire", "01 Horizon", "02 Orbite"} <= names:
         api("/Playlists", "POST", {"Name": "Orbitales", "Ids": [x["Id"] for x in result["Items"] if x["Type"] == "Audio"],
                                  "UserId": a["User"]["Id"], "MediaType": "Audio", "IsPublic": False})
+        music = next(x for x in api("/Library/VirtualFolders") if x["Name"] == "Musique")
+        for username, folders in [("musicread", []), ("musiclimited", [music["ItemId"]])]:
+            account = api("/Users/New", "POST", {"Name": username, "Password": "LocalFixtureRead2026"})
+            policy = account["Policy"]
+            policy.update(IsAdministrator=False, EnableContentDownloading=False, EnableContentDeletion=False,
+                          EnableContentDeletionFromFolders=folders, EnableAllFolders=True)
+            api("/Users/" + account["Id"] + "/Policy", "POST", policy)
         print("Jellyfin", info["Version"], "fixture ready:", sorted(names))
         break
     time.sleep(2)

@@ -1,7 +1,16 @@
 package app.jellyh.music;
 
+import android.content.ContentResolver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.UriPermission;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.DocumentsContract;
+import android.provider.DocumentsContract.Document;
 import android.util.AtomicFile;
+import android.util.Base64;
+import android.webkit.MimeTypeMap;
 import org.json.JSONObject;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -9,12 +18,21 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import android.util.Base64;
+import java.util.Locale;
+import java.util.Objects;
 
 final class Downloads {
+    static final int ACCESS = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+    private static final String DOCUMENT = "OfflineDocument", TREE = "OfflineTree";
+    private final Context context;
+    private final ContentResolver resolver;
     private final File dir;
+    final String account;
+
     Downloads(Context c, Jellyfin api) {
-        dir = new File(new File(c.getFilesDir(), "music-offline"), key(api.serverId + "\n" + api.user));
+        context = c.getApplicationContext(); resolver = context.getContentResolver();
+        account = key(api.serverId + "\n" + api.user);
+        dir = new File(new File(context.getFilesDir(), "music-offline"), account);
     }
 
     private static String key(String value) {
@@ -24,27 +42,111 @@ final class Downloads {
         } catch (Exception e) { throw new IllegalStateException(e); }
     }
 
-    private File path(String id, String extension) { return new File(dir, key(id) + extension); }
-    File audio(String id) { return path(id, ".audio"); }
-    File art(String id) { return path(id, ".art"); }
-    boolean has(String id) { return audio(id).length() > 0 && path(id, ".json").isFile(); }
+    Uri target() {
+        String tree = Jellyfin.prefs(context).getString("download-folder:" + account, "");
+        return tree.isEmpty() ? null : Uri.parse(tree);
+    }
 
-    void save(Jellyfin api, Jellyfin.Item item) throws Exception {
-        if (has(item.id)) return;
+    String folderName() { return Jellyfin.prefs(context).getString("download-folder-name:" + account, "Stockage privé de JellyH Music"); }
+
+    void usePrivateStorage() {
+        // Keep old grants: previously downloaded tracks may still reference those folders.
+        Jellyfin.prefs(context).edit().remove("download-folder:" + account).remove("download-folder-name:" + account).apply();
+    }
+
+    private boolean hasGrant(Uri tree, boolean write) {
+        for (UriPermission p : resolver.getPersistedUriPermissions())
+            if (tree.equals(p.getUri()) && p.isReadPermission() && (!write || p.isWritePermission())) return true;
+        return false;
+    }
+
+    void setFolder(Uri tree, int flags) throws IOException {
+        if (tree == null || !"content".equals(tree.getScheme()) || !DocumentsContract.isTreeUri(tree) || (flags & ACCESS) != ACCESS)
+            throw new IOException("Android n’a pas autorisé la lecture et l’écriture dans ce dossier.");
+        boolean existing = hasGrant(tree, true);
+        try {
+            resolver.takePersistableUriPermission(tree, ACCESS);
+            Uri folder = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+            try (Cursor row = resolver.query(folder, new String[]{Document.COLUMN_DISPLAY_NAME, Document.COLUMN_FLAGS, Document.COLUMN_MIME_TYPE}, null, null, null)) {
+                if (row == null || !row.moveToFirst() || !Document.MIME_TYPE_DIR.equals(row.getString(2)) || (row.getInt(1) & Document.FLAG_DIR_SUPPORTS_CREATE) == 0)
+                    throw new IOException("Ce dossier n’autorise pas la création de fichiers.");
+                String name = row.getString(0);
+                Jellyfin.prefs(context).edit().putString("download-folder:" + account, tree.toString())
+                        .putString("download-folder-name:" + account, name == null ? "Dossier Android" : name).apply();
+            }
+        } catch (RuntimeException | IOException e) {
+            if (!existing) try { resolver.releasePersistableUriPermission(tree, ACCESS); } catch (RuntimeException ignored) {}
+            throw new IOException("Impossible d’écrire dans ce dossier. Choisissez un autre dossier Android.", e);
+        }
+    }
+
+    private File path(String id, String extension) { return new File(dir, key(id) + extension); }
+    private File audio(String id) { return path(id, ".audio"); }
+    File art(String id) { return path(id, ".art"); }
+
+    private JSONObject metadata(String id) {
+        try { return new JSONObject(new String(new AtomicFile(path(id, ".json")).readFully(), StandardCharsets.UTF_8)); }
+        catch (Exception e) { return null; }
+    }
+
+    private Uri source(String id, JSONObject row, boolean verifyDocument) {
+        if (row == null) return null;
+        if (!row.has(DOCUMENT)) return audio(id).length() > 0 ? Uri.fromFile(audio(id)) : null;
+        Uri tree = Uri.parse(row.optString(TREE)), doc = Uri.parse(row.optString(DOCUMENT));
+        if (!DocumentsContract.isTreeUri(doc) || !hasGrant(tree, false)) return null;
+        if (verifyDocument) {
+            try (Cursor result = resolver.query(doc, new String[]{Document.COLUMN_SIZE}, null, null, null)) {
+                if (result == null || !result.moveToFirst() || (!result.isNull(0) && result.getLong(0) == 0)) return null;
+            } catch (RuntimeException e) { return null; }
+        }
+        return doc;
+    }
+
+    Uri source(String id, boolean verifyDocument) { return source(id, metadata(id), verifyDocument); }
+    boolean has(String id) { return source(id, false) != null; }
+
+    void save(Jellyfin api, Jellyfin.Item item, Uri tree) throws Exception {
+        if (source(item.id, true) != null) return;
         if (!dir.mkdirs() && !dir.isDirectory()) throw new IOException("Stockage indisponible.");
+        Uri[] document = {null};
         File tmp = path(item.id, ".part");
         try {
-            api.download(item, tmp);
-            if (!tmp.renameTo(audio(item.id))) throw new IOException("Impossible d’enregistrer le morceau.");
-            // Store only presentation metadata, not media source data or server paths.
             JSONObject row = new JSONObject();
             for (String k : new String[]{"Id", "Name", "Type", "Album", "Artists", "AlbumArtist", "AlbumId", "ProductionYear", "RunTimeTicks", "ImageTags", "AlbumPrimaryImageTag"})
                 if (item.json.has(k)) row.put(k, item.json.get(k));
+            if (tree == null) {
+                api.download(item, mime -> new FileOutputStream(tmp));
+                try (RandomAccessFile sync = new RandomAccessFile(tmp, "rw")) { sync.getFD().sync(); }
+                if (!tmp.renameTo(audio(item.id))) throw new IOException("Impossible d’enregistrer le morceau.");
+            } else {
+                if (!hasGrant(tree, true)) throw new IOException("Accès au dossier perdu. Sélectionnez-le de nouveau dans les réglages.");
+                Uri folder = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+                api.download(item, mime -> {
+                    document[0] = DocumentsContract.createDocument(resolver, folder, mime, filename(item, mime));
+                    if (document[0] == null) throw new IOException("Impossible de créer le fichier dans le dossier choisi.");
+                    OutputStream out = resolver.openOutputStream(document[0], "w");
+                    if (out == null) throw new IOException("Impossible d’écrire dans le dossier choisi.");
+                    return out;
+                });
+                row.put(DOCUMENT, document[0].toString()).put(TREE, tree.toString());
+            }
             writeAtomically(path(item.id, ".json"), row.toString().getBytes(StandardCharsets.UTF_8));
         } catch (Exception e) {
-            if (!has(item.id)) audio(item.id).delete();
+            if (document[0] != null) try { DocumentsContract.deleteDocument(resolver, document[0]); } catch (Exception ignored) {}
+            if (tree == null && !has(item.id)) audio(item.id).delete();
             throw e;
         } finally { tmp.delete(); }
+    }
+
+    private static String filename(Jellyfin.Item item, String mime) {
+        String name = (item.artist.isEmpty() ? "" : item.artist + " - ") + item.title;
+        name = name.replaceAll("[\\p{Cntrl}/\\\\:*?\"<>|]", "_").trim().replaceFirst("^\\.+", "");
+        if (name.isEmpty()) name = "Morceau";
+        int count = name.codePointCount(0, name.length());
+        if (count > 56) name = name.substring(0, name.offsetByCodePoints(0, 56));
+        String ext = item.container.toLowerCase(Locale.ROOT).split(",", -1)[0];
+        if (!ext.matches("[a-z0-9]{1,6}")) ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime);
+        return name + (ext == null ? "" : "." + ext);
     }
 
     void saveArt(Jellyfin api, Jellyfin.Item item) {
@@ -70,7 +172,7 @@ final class Downloads {
             try {
                 JSONObject row = new JSONObject(new String(new AtomicFile(file).readFully(), StandardCharsets.UTF_8));
                 Jellyfin.Item item = new Jellyfin.Item(row);
-                if (item.audio() && has(item.id)) items.add(item);
+                if (item.audio() && source(item.id, row, true) != null) items.add(item);
             } catch (Exception ignored) { /* Ignore incomplete metadata left by an interrupted write. */ }
         }
         items.sort(Comparator.comparing((Jellyfin.Item i) -> i.album, String.CASE_INSENSITIVE_ORDER)
@@ -79,6 +181,14 @@ final class Downloads {
     }
 
     void remove(String id) throws IOException {
+        JSONObject row = metadata(id);
+        if (row != null && row.has(DOCUMENT)) {
+            Uri tree = Uri.parse(row.optString(TREE));
+            if (!hasGrant(tree, true)) throw new IOException("Accès au dossier perdu. Sélectionnez-le de nouveau dans les réglages.");
+            Uri doc = Uri.parse(row.optString(DOCUMENT));
+            if (source(id, row, true) != null && !DocumentsContract.deleteDocument(resolver, doc))
+                throw new IOException("Le dossier n’autorise pas la suppression de ce fichier.");
+        }
         File file = audio(id);
         if (file.exists() && !file.delete()) throw new IOException("Impossible de supprimer ce morceau.");
         new AtomicFile(path(id, ".json")).delete();

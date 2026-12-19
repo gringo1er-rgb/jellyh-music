@@ -27,7 +27,7 @@ def find(label, wait=30):
         except (ET.ParseError, RuntimeError):
             continue
         for n in ui.iter("node"):
-            if label in (n.get("text"), n.get("content-desc")):
+            if label.casefold() in ((n.get("text") or "").casefold(), (n.get("content-desc") or "").casefold()):
                 return n
     visible = [n.get("text") or n.get("content-desc") for n in ui.iter("node")] if ui is not None else "aucun dump UI disponible"
     raise AssertionError(f"Absent : {label}. Écran : {visible}")
@@ -67,6 +67,8 @@ def login():
         enter(hint, os.environ[key])
         adb("shell", "input", "keyevent", "4")
     tap("Se connecter")
+    if any(n.get("text") == "Titres" for n in tree().iter("node")):
+        tap("Albums")
     find("Observatoire")
     print("OK connexion, albums depuis Jellyfin", flush=True)
 
@@ -108,7 +110,7 @@ def discovery_and_offline():
     enter("Rechercher dans la musique", "Horizon")
     adb("shell", "input", "keyevent", "4")
     find("01 Horizon")
-    tap("Albums")
+    tap("Bibliothèque" if any(n.get("content-desc") == "Bibliothèque" for n in tree().iter("node")) else "Albums")
     tap("Favoris")
     find("01 Horizon")
     print("OK recherche et favoris synchronisés", flush=True)
