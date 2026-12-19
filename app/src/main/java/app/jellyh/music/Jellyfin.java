@@ -33,7 +33,7 @@ final class Jellyfin {
             .connectTimeout(8, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build();
     private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
     private static final String KEY = "jellyh-music-session";
-    private static final String FIELDS = "DateCreated,ChildCount,CanDownload,CanDelete";
+    private static final String FIELDS = "DateCreated,SortName,ChildCount,CanDownload,CanDelete";
     final String base, user, name, token, device, serverId;
     volatile boolean downloadsAllowed;
 
@@ -163,14 +163,13 @@ final class Jellyfin {
         return value == null ? "" : "?" + value;
     }
 
-    Page items(String type, String term, String parent, String artist, boolean favorite, boolean recent, int start, int limit) throws Exception {
+    Page items(String type, String term, String parent, String artist, boolean favorite, ListOrder order, int start, int limit) throws Exception {
         boolean artists = "MusicArtist".equals(type);
         JSONObject data = json("GET", (artists ? "/Artists/AlbumArtists" : "/Items") + query(
                 "userId", user, "recursive", artists ? "" : "true", "includeItemTypes", artists ? "" : type,
                 "mediaTypes", "Playlist".equals(type) ? "Audio" : "",
                 "searchTerm", term, "parentId", parent, "albumArtistIds", artist, "isFavorite", favorite ? "true" : "",
-                "sortBy", !parent.isEmpty() ? "ParentIndexNumber,IndexNumber,SortName" : recent ? "DateCreated,SortName" : "SortName",
-                "sortOrder", recent ? "Descending" : "Ascending", "enableUserData", "true",
+                "sortBy", order.serverKeys(type, !parent.isEmpty()), "sortOrder", order.serverDirection(), "enableUserData", "true",
                 "fields", FIELDS, "startIndex", Integer.toString(start), "limit", Integer.toString(limit)), null);
         return page(data, start, limit, false);
     }
@@ -179,6 +178,19 @@ final class Jellyfin {
         JSONObject data = json("GET", "/Playlists/" + Uri.encode(id) + "/Items" + query("userId", user,
                 "startIndex", Integer.toString(start), "limit", Integer.toString(limit), "enableUserData", "true", "fields", FIELDS), null);
         return page(data, start, limit, true);
+    }
+
+    Page sortedPlaylist(String id, ListOrder order) throws Exception {
+        ArrayList<Item> tracks = new ArrayList<>();
+        int offset = 0;
+        for (;;) {
+            Page page = playlist(id, offset, 150);
+            tracks.addAll(page.items);
+            if (!page.more || page.next <= offset) break;
+            offset = page.next;
+        }
+        order.sort(tracks);
+        return new Page(tracks, tracks.size(), false);
     }
 
     private static Page page(JSONObject data, int start, int limit, boolean onlyAudio) {
@@ -277,11 +289,16 @@ final class Jellyfin {
     static final class Item {
         final JSONObject json;
         final String id, title, type, artist, album, artId, artTag, container;
+        final String sortName;
+        final java.time.Instant sortDate;
         final long duration; final int year;
         final boolean canDownload, canDelete;
         boolean starred;
-        Item(JSONObject row) {
+        Item(JSONObject row) { this(row, 0); }
+        Item(JSONObject row, long fallbackDate) {
             json = row; id = row.optString("Id"); title = row.optString("Name", "Sans titre"); type = row.optString("Type");
+            sortName = row.optString("SortName", title);
+            sortDate = ListOrder.date(row.optString("DateCreated", ""), fallbackDate);
             container = row.optString("Container", "");
             canDownload = row.optBoolean("CanDownload", false); canDelete = row.optBoolean("CanDelete", false);
             album = row.optString("Album", ""); year = row.optInt("ProductionYear", 0); duration = row.optLong("RunTimeTicks", 0) / 10000;

@@ -2,7 +2,13 @@
 
 Application Android native de la famille JellyH, réservée à la musique. Elle s’installe à côté de JellyH sans modifier l’application ni le serveur. Elle nécessite un compte sur un serveur Jellyfin.
 
-**[Télécharger l’APK 0.2.0](https://github.com/gringo1er-rgb/jellyh-music/releases/download/v0.2.0/JellyH-Music-0.2.0.apk)** · [Toutes les versions](https://github.com/gringo1er-rgb/jellyh-music/releases)
+**[Télécharger l’APK 0.3.0](https://github.com/gringo1er-rgb/jellyh-music/releases/download/v0.3.0/JellyH-Music-0.3.0.apk)** · [Toutes les versions](https://github.com/gringo1er-rgb/jellyh-music/releases)
+
+## Version 0.3.0
+
+- **Lire les titres** : depuis l’accueil, démarre au premier morceau de la vue **Titres**, puis poursuit dans le même ordre, quel que soit l’onglet affiché.
+- **Tri** : **Nom**, **Date** d’ajout à Jellyfin et **Artiste**. Touchez à nouveau le critère actif pour inverser le sens, indiqué par **↑** ou **↓**. Le tri est mémorisé par tuile de la bibliothèque.
+- **Random** remplace « Mélanger » dans le lecteur.
 
 ## Version 0.2.0
 
@@ -34,3 +40,5 @@ Installer l’APK sur l’émulateur puis exécuter `tests/smoke.py` avec `JHM_T
 `tests/update.py startup` et `tests/update.py timer` vérifient l’écran initial et l’expiration de la minuterie. Pour tester une mise à jour, amorcer un téléchargement avec la 0.1.0, installer la nouvelle version avec `adb install -r`, ouvrir le sélecteur via `tests/update.py storage_entry`, choisir un sous-dossier `Music/JHM_Offline_Test`, puis lancer `tests/update.py storage_download`. Le test de suppression (`limited_deletion`) exige un serveur jetable avec un volume `/media` inscriptible et le compte de test `musiclimited` ; il supprime réellement le fichier de test `02 Orbite` de ce volume. `rights` vérifie le compte sans droits `musicread` (`JHM_READ_USER` et `JHM_READ_PASS`).
 
 [Licences des bibliothèques embarquées](THIRD-PARTY-NOTICES.md)
+
+`tests/playback_sort.py` vérifie le bouton d’accueil, les tris, les playlists, le mode hors ligne et Random. Pour distinguer les tris, préparer `01 Horizon` (artiste `Zénith`, fichier daté du 3 janvier 2024) et `02 Orbite` (artiste `Aurore`, fichier daté du 2 janvier 2024) avec `Studio` comme artiste de l’album `Observatoire`. Les scénarios partent de la vue Titres avec le tri par nom croissant, et se lancent l’un après l’autre : `home`, `sorting`, `random`, `playlists_and_offline`.

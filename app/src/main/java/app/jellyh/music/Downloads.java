@@ -112,7 +112,7 @@ final class Downloads {
         File tmp = path(item.id, ".part");
         try {
             JSONObject row = new JSONObject();
-            for (String k : new String[]{"Id", "Name", "Type", "Album", "Artists", "AlbumArtist", "AlbumId", "ProductionYear", "RunTimeTicks", "ImageTags", "AlbumPrimaryImageTag"})
+            for (String k : new String[]{"Id", "Name", "Type", "Album", "Artists", "AlbumArtist", "AlbumId", "ProductionYear", "RunTimeTicks", "ImageTags", "AlbumPrimaryImageTag", "DateCreated", "SortName"})
                 if (item.json.has(k)) row.put(k, item.json.get(k));
             if (tree == null) {
                 api.download(item, mime -> new FileOutputStream(tmp));
@@ -171,7 +171,7 @@ final class Downloads {
         if (files != null) for (File file : files) {
             try {
                 JSONObject row = new JSONObject(new String(new AtomicFile(file).readFully(), StandardCharsets.UTF_8));
-                Jellyfin.Item item = new Jellyfin.Item(row);
+                Jellyfin.Item item = new Jellyfin.Item(row, file.lastModified());
                 if (item.audio() && source(item.id, row, true) != null) items.add(item);
             } catch (Exception ignored) { /* Ignore incomplete metadata left by an interrupted write. */ }
         }

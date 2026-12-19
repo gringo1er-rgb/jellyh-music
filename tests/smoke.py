@@ -26,9 +26,10 @@ def find(label, wait=30):
             ui = tree()
         except (ET.ParseError, RuntimeError):
             continue
-        for n in ui.iter("node"):
-            if label.casefold() in ((n.get("text") or "").casefold(), (n.get("content-desc") or "").casefold()):
-                return n
+        matches = [n for n in ui.iter("node")
+                   if label.casefold() in ((n.get("text") or "").casefold(), (n.get("content-desc") or "").casefold())]
+        if matches:
+            return next((n for n in matches if n.get("clickable") == "true"), matches[0])
     visible = [n.get("text") or n.get("content-desc") for n in ui.iter("node")] if ui is not None else "aucun dump UI disponible"
     raise AssertionError(f"Absent : {label}. Écran : {visible}")
 
