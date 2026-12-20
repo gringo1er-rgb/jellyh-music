@@ -32,6 +32,7 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.Timeline;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.session.MediaController;
 import androidx.media3.session.SessionToken;
@@ -136,7 +137,8 @@ public final class MusicActivity extends Activity {
         @Override public void onEvents(Player p, Player.Events events) {
             if (view == null) return;
             boolean changed = events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) || events.contains(Player.EVENT_TIMELINE_CHANGED);
-            if (changed && (view.kind.equals("player") || view.kind.equals("queue"))) render();
+            boolean orderChanged = events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED) || events.contains(Player.EVENT_REPEAT_MODE_CHANGED);
+            if ((changed || orderChanged) && (view.kind.equals("player") || view.kind.equals("queue"))) render();
             else { updateMini(changed); syncPlayback(); }
         }
         @Override public void onPlayerError(PlaybackException error) { toast("Lecture impossible. Vérifiez le réseau ou le format du morceau."); }
@@ -859,15 +861,39 @@ public final class MusicActivity extends Activity {
         full(body, button("File d’attente", null, false, () -> open(new Screen("queue")))); syncPlayback();
     }
     private void queueScreen() {
-        overline(body, "À SUIVRE"); gap(body, 4); heading(body, "File d’attente", "Touchez un titre pour y passer.");
+        boolean random = player != null && player.getShuffleModeEnabled();
+        int repeat = player == null ? Player.REPEAT_MODE_OFF : player.getRepeatMode();
+        String hint = random ? "Random · Ordre réel de lecture" : "Touchez un titre pour y passer.";
+        if (repeat == Player.REPEAT_MODE_ONE) hint += "\nLe titre en cours est répété.";
+        overline(body, "À SUIVRE"); gap(body, 4); heading(body, "File d’attente", hint);
         if (player == null || player.getMediaItemCount() == 0) { info(body, "La file est vide."); return; }
+        Timeline timeline = player.getCurrentTimeline();
+        int count = timeline.getWindowCount();
         int active = player.getCurrentMediaItemIndex();
-        for (int i = 0; i < player.getMediaItemCount(); i++) {
-            int index = i; MediaMetadata md = player.getMediaItemAt(i).mediaMetadata;
-            TextView line = button((i == active ? "▶   " : (i + 1) + "   ") + md.title, null, i == active,
-                    () -> { player.seekToDefaultPosition(index); resumePlayer(); });
-            line.setGravity(Gravity.CENTER_VERTICAL | Gravity.START); full(body, line); gap(body, 5);
+        // Walk Media3's timeline, not the underlying playlist indices. Keep each row's
+        // real index for seeking, even if a playlist contains the same title twice.
+        int index = random ? active : timeline.getFirstWindowIndex(false);
+        int walkRepeat = random && repeat == Player.REPEAT_MODE_ALL ? Player.REPEAT_MODE_ALL : Player.REPEAT_MODE_OFF;
+        int shown = 0;
+        while (index != C.INDEX_UNSET && shown < count) {
+            queueRow(index, ++shown, index == active);
+            index = timeline.getNextWindowIndex(index, walkRepeat, random);
         }
+        if (random && shown < count) {
+            gap(body, 6); overline(body, "AVANT LE TITRE EN COURS"); gap(body, 7);
+            index = timeline.getFirstWindowIndex(true);
+            while (index != C.INDEX_UNSET && index != active && shown < count) {
+                queueRow(index, ++shown, false);
+                index = timeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, true);
+            }
+        }
+    }
+
+    private void queueRow(int index, int number, boolean active) {
+        CharSequence title = player.getMediaItemAt(index).mediaMetadata.title;
+        TextView line = button((active ? "▶   " : number + "   ") + (title == null ? "Titre" : title), null, active,
+                () -> { player.seekToDefaultPosition(index); resumePlayer(); });
+        line.setGravity(Gravity.CENTER_VERTICAL | Gravity.START); full(body, line); gap(body, 5);
     }
     private void toggle() {
         if (player == null) return;

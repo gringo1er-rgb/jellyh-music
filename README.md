@@ -2,7 +2,11 @@
 
 Application Android native de la famille JellyH, réservée à la musique. Elle s’installe à côté de JellyH sans modifier l’application ni le serveur. Elle nécessite un compte sur un serveur Jellyfin.
 
-**[Télécharger l’APK 0.4.1](https://github.com/gringo1er-rgb/jellyh-music/releases/download/v0.4.1/JellyH-Music-0.4.1.apk)** · [Toutes les versions](https://github.com/gringo1er-rgb/jellyh-music/releases)
+**[Télécharger l’APK 0.4.2](https://github.com/gringo1er-rgb/jellyh-music/releases/download/v0.4.2/JellyH-Music-0.4.2.apk)** · [Toutes les versions](https://github.com/gringo1er-rgb/jellyh-music/releases)
+
+## Version 0.4.2
+
+- En mode **Random**, la file d’attente montre le titre en cours, puis les suivants dans l’ordre réel du lecteur. Elle se met à jour au changement de piste et conserve l’ordre lors d’une reprise.
 
 ## Version 0.4.1
 
@@ -54,3 +58,5 @@ Installer l’APK sur l’émulateur puis exécuter `tests/smoke.py` avec `JHM_T
 `tests/playback_sort.py` vérifie le bouton d’accueil, les tris, les playlists, le mode hors ligne et Random. Pour distinguer les tris, préparer `01 Horizon` (artiste `Zénith`, fichier daté du 3 janvier 2024) et `02 Orbite` (artiste `Aurore`, fichier daté du 2 janvier 2024) avec `Studio` comme artiste de l’album `Observatoire`. Les scénarios partent de la vue Titres avec le tri par nom croissant, et se lancent l’un après l’autre : `home`, `sorting`, `random`, `playlists_and_offline`.
 
 `tests/resume_queue.py` vérifie la reprise en ligne (`online`), hors ligne après arrêt du processus en lecture (`offline`), la conservation de la répétition et du mode aléatoire du lecteur (`modes`), et le filtre aléatoire de la bibliothèque (`random`). Utiliser des pistes de test suffisamment longues (30 secondes ou plus).
+
+`tests/shuffle_queue.py` compare l’ordre affiché par la file en mode Random avec les pistes réellement jouées par la commande « suivante », puis le vérifie après relance. Utiliser un émulateur 720 × 1280 à 320 dpi et quatre titres : `01 Horizon`, `02 Orbite`, `03 Aurore`, `04 Zénith`.
