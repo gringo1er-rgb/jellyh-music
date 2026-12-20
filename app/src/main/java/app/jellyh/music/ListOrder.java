@@ -4,12 +4,15 @@ import java.text.Collator;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.Comparator;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Random;
+import java.util.concurrent.ThreadLocalRandom;
 
 final class ListOrder {
     enum Key {
-        ORIGINAL("Ordre d’origine"), NAME("Nom"), DATE("Date"), ARTIST("Artiste");
+        ORIGINAL("Ordre d’origine"), NAME("Nom"), DATE("Date"), ARTIST("Artiste"), RANDOM("Random");
         final String label;
         Key(String label) { this.label = label; }
     }
@@ -20,10 +23,17 @@ final class ListOrder {
 
     final Key key;
     final boolean descending;
+    final long seed;
 
-    ListOrder(Key key, boolean descending) { this.key = key; this.descending = descending; }
+    ListOrder(Key key, boolean descending) { this(key, descending, 0); }
+    ListOrder(Key key, boolean descending, long seed) { this.key = key; this.descending = descending; this.seed = seed; }
 
-    ListOrder choose(Key selected) { return new ListOrder(selected, selected == key && !descending); }
+    ListOrder choose(Key selected) {
+        return selected == Key.RANDOM ? new ListOrder(selected, false, ThreadLocalRandom.current().nextLong())
+                : new ListOrder(selected, selected == key && !descending);
+    }
+
+    String buttonLabel(Key choice) { return choice.label + (choice != key ? "" : key == Key.RANDOM ? " ↻" : descending ? " ↓" : " ↑"); }
 
     String serverKeys(String type, boolean inAlbum) {
         switch (key) {
@@ -40,6 +50,12 @@ final class ListOrder {
 
     void sort(List<Jellyfin.Item> items) {
         if (key == Key.ORIGINAL) return;
+        if (key == Key.RANDOM) {
+            // Same seed and set of IDs => same random list, independently of server tie order.
+            items.sort(Comparator.comparing(i -> i.id));
+            Collections.shuffle(items, new Random(seed));
+            return;
+        }
         Collator alphabet = Collator.getInstance(Locale.FRENCH);
         alphabet.setStrength(Collator.SECONDARY);
         Comparator<Jellyfin.Item> byName = Comparator.comparing(i -> i.sortName, alphabet::compare);

@@ -53,7 +53,7 @@ def sorting():
     stop_and_start()
     find('Nom ↓')
     ordered('02 Orbite')
-    tap('Lire les titres')
+    tap('02 Orbite')
     media_playing('02 Orbite')
     tap('Nom ↓')
     find('Nom ↑')

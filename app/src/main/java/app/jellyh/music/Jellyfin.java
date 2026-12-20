@@ -164,6 +164,19 @@ final class Jellyfin {
     }
 
     Page items(String type, String term, String parent, String artist, boolean favorite, ListOrder order, int start, int limit) throws Exception {
+        if (order.key == ListOrder.Key.RANDOM) {
+            // Jellyfin would reshuffle on each Random request, duplicating or omitting items between pages.
+            ArrayList<Item> all = new ArrayList<>();
+            int offset = 0;
+            for (;;) {
+                Page current = items(type, term, parent, artist, favorite, ListOrder.NAME, offset, 200);
+                all.addAll(current.items);
+                if (!current.more || current.next <= offset) break;
+                offset = current.next;
+            }
+            order.sort(all);
+            return new Page(all, all.size(), false);
+        }
         boolean artists = "MusicArtist".equals(type);
         JSONObject data = json("GET", (artists ? "/Artists/AlbumArtists" : "/Items") + query(
                 "userId", user, "recursive", artists ? "" : "true", "includeItemTypes", artists ? "" : type,
@@ -309,8 +322,8 @@ final class Jellyfin {
             JSONObject tags = row.optJSONObject("ImageTags");
             String own = tags == null ? "" : tags.optString("Primary", "");
             String albumId = row.optString("AlbumId", ""), albumTag = row.optString("AlbumPrimaryImageTag", "");
-            artId = !own.isEmpty() ? id : (albumTag.isEmpty() ? "" : albumId);
-            artTag = !own.isEmpty() ? own : albumTag;
+            artId = row.optString("SavedArtId", !own.isEmpty() ? id : (albumTag.isEmpty() ? "" : albumId));
+            artTag = row.optString("SavedArtTag", !own.isEmpty() ? own : albumTag);
             JSONObject userData = row.optJSONObject("UserData"); starred = userData != null && userData.optBoolean("IsFavorite");
         }
         boolean audio() { return "Audio".equals(type); }

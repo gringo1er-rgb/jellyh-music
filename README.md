@@ -2,7 +2,13 @@
 
 Application Android native de la famille JellyH, réservée à la musique. Elle s’installe à côté de JellyH sans modifier l’application ni le serveur. Elle nécessite un compte sur un serveur Jellyfin.
 
-**[Télécharger l’APK 0.3.0](https://github.com/gringo1er-rgb/jellyh-music/releases/download/v0.3.0/JellyH-Music-0.3.0.apk)** · [Toutes les versions](https://github.com/gringo1er-rgb/jellyh-music/releases)
+**[Télécharger l’APK 0.4.0](https://github.com/gringo1er-rgb/jellyh-music/releases/download/v0.4.0/JellyH-Music-0.4.0.apk)** · [Toutes les versions](https://github.com/gringo1er-rgb/jellyh-music/releases)
+
+## Version 0.4.0
+
+- **Reprendre** : la file d’attente, la piste et la position sont mémorisées sur l’appareil. Après relance, le bouton de l’accueil reprend la lecture sans la lancer automatiquement. Sans file mémorisée, il lit le premier morceau de la vue **Titres**.
+- **Random** dans les filtres : affiche la liste en ordre aléatoire. Un nouvel appui sur **Random ↻** renouvelle le tirage, sans changer la file déjà en cours. Touchez un titre de la liste pour démarrer une nouvelle file dans cet ordre.
+- La reprise fonctionne aussi sans serveur pour les titres téléchargés. Après un arrêt brutal, la lecture reprend au dernier point enregistré, à quelques secondes près.
 
 ## Version 0.3.0
 
@@ -42,3 +48,5 @@ Installer l’APK sur l’émulateur puis exécuter `tests/smoke.py` avec `JHM_T
 [Licences des bibliothèques embarquées](THIRD-PARTY-NOTICES.md)
 
 `tests/playback_sort.py` vérifie le bouton d’accueil, les tris, les playlists, le mode hors ligne et Random. Pour distinguer les tris, préparer `01 Horizon` (artiste `Zénith`, fichier daté du 3 janvier 2024) et `02 Orbite` (artiste `Aurore`, fichier daté du 2 janvier 2024) avec `Studio` comme artiste de l’album `Observatoire`. Les scénarios partent de la vue Titres avec le tri par nom croissant, et se lancent l’un après l’autre : `home`, `sorting`, `random`, `playlists_and_offline`.
+
+`tests/resume_queue.py` vérifie la reprise en ligne (`online`), hors ligne après arrêt du processus en lecture (`offline`), la conservation de la répétition et du mode aléatoire du lecteur (`modes`), et le filtre aléatoire de la bibliothèque (`random`). Utiliser des pistes de test suffisamment longues (30 secondes ou plus).
