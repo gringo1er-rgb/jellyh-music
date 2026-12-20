@@ -79,6 +79,7 @@ public final class MusicActivity extends Activity {
     private ScrollView scroll;
     private TextView toggle, time, timerButton;
     private TextView homePlay;
+    private TextView playerHeart;
     private SeekBar seek;
     private boolean seeking, showPlayerOnStart;
     private Screen view;
@@ -115,7 +116,9 @@ public final class MusicActivity extends Activity {
             view = libraryHome(); render();
         }
         SessionToken token = new SessionToken(this, new ComponentName(this, MusicService.class));
-        future = new MediaController.Builder(this, token).buildAsync();
+        future = new MediaController.Builder(this, token).setListener(new MediaController.Listener() {
+            @Override public void onExtrasChanged(MediaController controller, Bundle extras) { syncHeart(); }
+        }).buildAsync();
         future.addListener(() -> {
             if (isDestroyed()) return;
             try {
@@ -204,7 +207,8 @@ public final class MusicActivity extends Activity {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(width), dp(height)); lp.leftMargin = dp(margin); target.addView(child, lp);
     }
     private void startRoot() {
-        miniSlot = null; miniItem = null; toggle = null; seek = null; time = null; timerButton = null; homePlay = null; seeking = false;
+        miniSlot = null; miniItem = null; toggle = null; seek = null; time = null; timerButton = null;
+        homePlay = null; playerHeart = null; seeking = false;
         root = column(); root.setBackgroundColor(BG); root.setFocusableInTouchMode(true);
         setContentView(root);
     }
@@ -244,6 +248,7 @@ public final class MusicActivity extends Activity {
     private void open(Screen next) {
         hideKeyboard(); if (view != null) { view.scrollY = scroll == null ? 0 : scroll.getScrollY(); history.add(view); }
         view = next; render();
+        if (next.kind.equals("player") && player != null) player.sendCustomCommand(PlaybackFavorites.REFRESH, Bundle.EMPTY);
     }
     private EditText field(String hint, int input) {
         EditText v = new EditText(this); v.setTextColor(TEXT); v.setHintTextColor(DIM); v.setTextSize(15);
@@ -621,6 +626,8 @@ public final class MusicActivity extends Activity {
         boolean state = !item.starred; Jellyfin server = api; button.setEnabled(false);
         async(work, () -> { server.favorite(item, state); return state; }, result -> {
             item.starred = result; button.setEnabled(true); button.setText(result ? "♥" : "♡"); button.setContentDescription(favoriteLabel(item));
+            if (player != null && player.getCurrentMediaItem() != null && item.id.equals(player.getCurrentMediaItem().mediaId))
+                player.sendCustomCommand(PlaybackFavorites.REFRESH, Bundle.EMPTY);
             if (view == s && s.filter.equals("favorites") && !result) { s.entries.remove(item); renderResults(s); }
         }, e -> { button.setEnabled(true); toast(errorText(e)); });
     }
@@ -825,7 +832,11 @@ public final class MusicActivity extends Activity {
         FrameLayout artwork = artwork(item, art); LinearLayout.LayoutParams square = new LinearLayout.LayoutParams(dp(art), dp(art)); square.gravity = Gravity.CENTER;
         body.addView(artwork, square); gap(body, 14);
         TextView title = label(data.title == null ? "Titre" : data.title, 25, TEXT, true); title.setMaxLines(2); title.setEllipsize(TextUtils.TruncateAt.END);
-        full(body, title);
+        LinearLayout titleRow = row();
+        inline(titleRow, title, 1, 0);
+        playerHeart = smallButton("♡", PlaybackFavorites.ADD_LABEL, this::togglePlayerHeart);
+        fixed(titleRow, playerHeart, 48, 48, 8);
+        full(body, titleRow); syncHeart();
         if (data.artist != null) full(body, label(data.artist, 15, DIM, false));
         if (data.albumTitle != null && data.albumTitle.length() > 0) full(body, label(data.albumTitle, 13, DIM, false));
         seek = new SeekBar(this); seek.setMax(1000); seek.setContentDescription("Position de lecture"); full(body, seek);
@@ -860,6 +871,29 @@ public final class MusicActivity extends Activity {
         full(body, aux); gap(body, 8);
         full(body, button("File d’attente", null, false, () -> open(new Screen("queue")))); syncPlayback();
     }
+    private void syncHeart() {
+        if (playerHeart == null || player == null) return;
+        MediaItem current = player.getCurrentMediaItem();
+        Bundle extras = player.getSessionExtras();
+        boolean matches = current != null && current.mediaId.equals(extras.getString(PlaybackFavorites.TRACK));
+        boolean saved = matches && extras.getBoolean(PlaybackFavorites.STARRED);
+        String label = saved ? PlaybackFavorites.REMOVE_LABEL : PlaybackFavorites.ADD_LABEL;
+        if (!TextUtils.equals(playerHeart.getContentDescription(), label)) {
+            playerHeart.setText(saved ? "♥" : "♡"); playerHeart.setContentDescription(label);
+        }
+        playerHeart.setTextColor(saved ? ACCENT : TEXT);
+        playerHeart.setEnabled(matches && !extras.getBoolean(PlaybackFavorites.BUSY));
+    }
+
+    private void togglePlayerHeart() {
+        MediaItem current = player.getCurrentMediaItem();
+        if (current == null) return;
+        Bundle extras = player.getSessionExtras();
+        if (!current.mediaId.equals(extras.getString(PlaybackFavorites.TRACK)) || extras.getBoolean(PlaybackFavorites.BUSY)) return;
+        Bundle args = new Bundle(); args.putString(PlaybackFavorites.TRACK, current.mediaId);
+        player.sendCustomCommand(extras.getBoolean(PlaybackFavorites.STARRED) ? PlaybackFavorites.REMOVE : PlaybackFavorites.ADD, args);
+    }
+
     private void queueScreen() {
         boolean random = player != null && player.getShuffleModeEnabled();
         int repeat = player == null ? Player.REPEAT_MODE_OFF : player.getRepeatMode();

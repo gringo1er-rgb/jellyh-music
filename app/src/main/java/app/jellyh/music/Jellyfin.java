@@ -221,7 +221,23 @@ final class Jellyfin {
     }
 
     void favorite(Item item, boolean enabled) throws Exception {
-        json(enabled ? "POST" : "DELETE", "/UserFavoriteItems/" + Uri.encode(item.id) + query("userId", user), null);
+        favorite(item.id, enabled);
+    }
+
+    void favorite(String id, boolean enabled) throws Exception {
+        json(enabled ? "POST" : "DELETE", "/UserFavoriteItems/" + Uri.encode(id) + query("userId", user), null);
+    }
+
+    boolean isFavoriteTrack(String id) throws Exception {
+        JSONArray items = json("GET", "/Items" + query("ids", id, "userId", user, "recursive", "true",
+                "includeItemTypes", "Audio", "enableUserData", "true"), null).optJSONArray("Items");
+        if (items != null) for (int i = 0; i < items.length(); i++) {
+            JSONObject row = items.optJSONObject(i);
+            if (row == null || !id.equals(row.optString("Id")) || !"Audio".equals(row.optString("Type"))) continue;
+            JSONObject info = row.optJSONObject("UserData");
+            if (info != null && !info.isNull("IsFavorite")) return info.getBoolean("IsFavorite");
+        }
+        throw new IOException("État du favori indisponible sur Jellyfin.");
     }
 
     private Item findAudio(String id) throws Exception {

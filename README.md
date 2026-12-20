@@ -2,7 +2,11 @@
 
 Application Android native de la famille JellyH, réservée à la musique. Elle s’installe à côté de JellyH sans modifier l’application ni le serveur. Elle nécessite un compte sur un serveur Jellyfin.
 
-**[Télécharger l’APK 0.4.2](https://github.com/gringo1er-rgb/jellyh-music/releases/download/v0.4.2/JellyH-Music-0.4.2.apk)** · [Toutes les versions](https://github.com/gringo1er-rgb/jellyh-music/releases)
+**[Télécharger l’APK 0.4.3](https://github.com/gringo1er-rgb/jellyh-music/releases/download/v0.4.3/JellyH-Music-0.4.3.apk)** · [Toutes les versions](https://github.com/gringo1er-rgb/jellyh-music/releases)
+
+## Version 0.4.3
+
+- Un cœur à côté du titre en cours permet de l’ajouter aux favoris Jellyfin ou de l’en retirer. La même action est proposée dans les commandes multimédias Android, dans le volet de notifications et sur l’écran verrouillé. Sa visibilité dépend du système ; développer le lecteur si nécessaire.
 
 ## Version 0.4.2
 
@@ -60,3 +64,5 @@ Installer l’APK sur l’émulateur puis exécuter `tests/smoke.py` avec `JHM_T
 `tests/resume_queue.py` vérifie la reprise en ligne (`online`), hors ligne après arrêt du processus en lecture (`offline`), la conservation de la répétition et du mode aléatoire du lecteur (`modes`), et le filtre aléatoire de la bibliothèque (`random`). Utiliser des pistes de test suffisamment longues (30 secondes ou plus).
 
 `tests/shuffle_queue.py` compare l’ordre affiché par la file en mode Random avec les pistes réellement jouées par la commande « suivante », puis le vérifie après relance. Utiliser un émulateur 720 × 1280 à 320 dpi et quatre titres : `01 Horizon`, `02 Orbite`, `03 Aurore`, `04 Zénith`.
+
+`tests/favorite_player.py app` et `tests/favorite_player.py system` vérifient les changements de favori auprès du serveur de test. Pour `system`, activer l’écran de verrouillage sans code sur l’émulateur de test, avec `adb shell locksettings set-disabled false`.

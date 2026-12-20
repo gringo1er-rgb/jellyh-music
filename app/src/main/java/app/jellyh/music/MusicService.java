@@ -42,6 +42,7 @@ public final class MusicService extends MediaSessionService {
     private final Runnable expire = this::checkTimer;
     private final Runnable checkpoint = this::checkpoint;
     private MediaSession session;
+    private PlaybackFavorites favorites;
     private ExoPlayer player;
     private QueueMemory memory;
     private String revision;
@@ -86,6 +87,8 @@ public final class MusicService extends MediaSessionService {
                 if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) playlistChanged = true;
             }
             @Override public void onEvents(Player p, Player.Events events) {
+                if (favorites != null && (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) || events.contains(Player.EVENT_TIMELINE_CHANGED)))
+                    favorites.refresh(false);
                 boolean queueChanged = playlistChanged || events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED);
                 playlistChanged = false;
                 if (queueChanged || events.contains(Player.EVENT_POSITION_DISCONTINUITY) || events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)
@@ -102,16 +105,28 @@ public final class MusicService extends MediaSessionService {
         session = new MediaSession.Builder(this, player).setSessionActivity(open)
                 .setCallback(new MediaSession.Callback() {
                     @Override public MediaSession.ConnectionResult onConnect(MediaSession s, MediaSession.ControllerInfo c) {
-                        if (c.getUid() != android.os.Process.myUid() && !s.isMediaNotificationController(c) && !c.isTrusted())
+                        boolean app = c.getUid() == android.os.Process.myUid();
+                        boolean notification = s.isMediaNotificationController(c);
+                        if (!app && !notification && !c.isTrusted())
                             return MediaSession.ConnectionResult.reject();
-                        if (c.getUid() == android.os.Process.myUid())
+                        if (app || notification) {
+                            var commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                                    .add(PlaybackFavorites.ADD).add(PlaybackFavorites.REMOVE);
+                            if (app) commands.add(SLEEP_TIMER).add(PlaybackFavorites.REFRESH);
                             return new MediaSession.ConnectionResult.AcceptedResultBuilder(s)
-                                    .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
-                                            .add(SLEEP_TIMER).build()).build();
+                                    .setAvailableSessionCommands(commands.build()).build();
+                        }
                         return MediaSession.Callback.super.onConnect(s, c);
                     }
                     @Override public ListenableFuture<SessionResult> onCustomCommand(MediaSession s, MediaSession.ControllerInfo c,
                             SessionCommand command, Bundle args) {
+                        boolean app = c.getUid() == android.os.Process.myUid();
+                        if ((app || s.isMediaNotificationController(c)) && (PlaybackFavorites.ADD.equals(command) || PlaybackFavorites.REMOVE.equals(command)))
+                            return favorites.set(PlaybackFavorites.ADD.equals(command), args.getString(PlaybackFavorites.TRACK));
+                        if (app && PlaybackFavorites.REFRESH.equals(command)) {
+                            favorites.refresh(true);
+                            return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
+                        }
                         if (c.getUid() != android.os.Process.myUid() || !SLEEP_TIMER.equals(command))
                             return MediaSession.Callback.super.onCustomCommand(s, c, command, args);
                         int minutes = args.getInt("minutes", -1);
@@ -121,6 +136,7 @@ public final class MusicService extends MediaSessionService {
                         return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
                     }
                 }).build();
+        favorites = new PlaybackFavorites(this, session);
     }
 
     @Override public MediaSession onGetSession(MediaSession.ControllerInfo info) { return session; }
@@ -204,6 +220,7 @@ public final class MusicService extends MediaSessionService {
         clock.removeCallbacks(checkpoint);
         clock.removeCallbacks(expire);
         sleepDeadline = 0;
+        if (favorites != null) favorites.close();
         if (session != null) session.release();
         if (player != null) player.release();
         super.onDestroy();
