@@ -262,7 +262,7 @@ public final class MusicActivity extends Activity {
 
     private void renderLogin() {
         view = null; startRoot(); scrollBody();
-        gap(body, 30); body.addView(logo(65)); gap(body, 21);
+        gap(body, 25); body.addView(logo(84)); gap(body, 17);
         LinearLayout signature = row();
         TextView platform = single("JELLYH  /  ANDROID", 11, ACCENT, true);
         platform.setLetterSpacing(0.17f); signature.addView(platform); TextView version = versionBadge(); pad(version, 8, 0, 0, 0);
@@ -291,7 +291,7 @@ public final class MusicActivity extends Activity {
     private void toolbar(Screen s) {
         LinearLayout bar = row(); pad(bar, 16, 5, 16, 4);
         if (!history.isEmpty()) { fixed(bar, smallButton("‹", "Retour", this::onBackPressed), 45, 45, 0); }
-        else bar.addView(logo(31));
+        else bar.addView(logo(40));
         TextView brand = single("JELLYH MUSIC", 13, TEXT, true); brand.setLetterSpacing(0.15f);
         LinearLayout lockup = column(); full(lockup, brand); full(lockup, versionBadge());
         inline(bar, lockup, 1, 10);

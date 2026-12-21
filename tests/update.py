@@ -6,7 +6,7 @@ from smoke import APP, adb, find, tap, media_playing, tree, enter
 
 def start():
     adb('shell', 'am', 'start', '-W', '-n', APP + '/.MusicActivity')
-    find('version ' + os.environ.get('JHM_TEST_VERSION', '0.4.3'), wait=7)
+    find('version ' + os.environ.get('JHM_TEST_VERSION', '0.4.4'), wait=7)
 
 
 def timer():
