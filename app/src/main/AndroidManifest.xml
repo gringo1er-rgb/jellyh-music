@@ -3,7 +3,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-    <application android:allowBackup="false" android:label="JellyH Music" android:icon="@drawable/jellyh_brand" android:theme="@style/MusicTheme" android:usesCleartextTraffic="true">
+    <application android:allowBackup="false" android:label="JellyH Music" android:icon="@mipmap/jellyh_launcher" android:roundIcon="@mipmap/jellyh_launcher" android:theme="@style/MusicTheme" android:usesCleartextTraffic="true">
         <activity android:name=".MusicActivity" android:exported="true" android:launchMode="singleTop" android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

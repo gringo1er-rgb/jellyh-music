@@ -6,7 +6,7 @@ Application Android native de la famille JellyH, réservée à la musique. Elle 
 
 ## Version 0.4.4
 
-- Logo agrandi sur fond noir, avec des marges réduites, dans le lanceur Android et dans l’application.
+- Nouveau cadrage du logo sur fond noir dans l’application. Le lanceur utilise une icône adaptative Android : le symbole reste centré et entier sous un masque circulaire.
 
 ## Version 0.4.3
 
