@@ -42,6 +42,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -72,6 +73,8 @@ public final class MusicActivity extends Activity {
     private final Set<String> downloading = new HashSet<>();
     private final Set<String> deleting = new HashSet<>();
     private final Set<String> deleted = new HashSet<>();
+    private final HashMap<String, Boolean> downloadRights = new HashMap<>();
+    private final Set<String> rightChecks = new HashSet<>();
     private final ArrayList<Screen> history = new ArrayList<>();
     private Jellyfin api;
     private Downloads downloads;
@@ -748,7 +751,7 @@ public final class MusicActivity extends Activity {
         List<Jellyfin.Item> pending = new ArrayList<>();
         int forbidden = 0;
         for (Jellyfin.Item i : tracks) if (i.audio()) {
-            if (!i.canDownload) { forbidden++; continue; }
+            if (!canDownloadTrack(i)) { forbidden++; continue; }
             if (!store.has(i.id) && downloading.add(i.id)) pending.add(i);
         }
         if (pending.isEmpty()) { toast(forbidden > 0 ? "Aucun nouveau morceau autorisé au téléchargement." : "Aucun nouveau morceau à télécharger."); return; }
@@ -982,12 +985,30 @@ public final class MusicActivity extends Activity {
         TextView target = lyricRows.get(active);
         target.post(() -> { if (scroll != null && target.isShown()) scroll.smoothScrollTo(0, Math.max(0, target.getTop() - dp(130))); });
     }
+    private boolean canDownloadTrack(Jellyfin.Item item) {
+        return item.canDownload || Boolean.TRUE.equals(downloadRights.get(item.id));
+    }
+
+    // Une file mémorisée par une version antérieure ne connaît pas le droit par piste : on le relit sur le serveur.
+    private void resolveDownloadRight(Jellyfin.Item item) {
+        if (canDownloadTrack(item) || !api.downloadsAllowed
+                || !item.id.matches("(?i)([a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})")
+                || !rightChecks.add(item.id)) return;
+        Jellyfin server = api;
+        async(work, () -> server.downloadRight(item.id), allowed -> {
+            rightChecks.remove(item.id);
+            if (api != server) return;
+            downloadRights.put(item.id, allowed);
+            if (allowed && view != null && view.kind.equals("player")) syncPlayerDownload();
+        }, error -> rightChecks.remove(item.id));
+    }
+
     private void syncPlayerDownload() {
         if (playerDownload == null || api == null || downloads == null) return;
         Jellyfin.Item item = current();
         if (item == null) { playerDownload.setVisibility(View.GONE); return; }
         boolean local = downloads.has(item.id), busy = downloading.contains(item.id);
-        if (!local && !busy && !(api.downloadsAllowed && item.canDownload)) { playerDownload.setVisibility(View.GONE); return; }
+        if (!local && !busy && !(api.downloadsAllowed && canDownloadTrack(item))) { resolveDownloadRight(item); playerDownload.setVisibility(View.GONE); return; }
         playerDownload.setVisibility(View.VISIBLE);
         String label = downloadLabel(item, local, busy);
         if (!TextUtils.equals(playerDownload.getContentDescription(), label)) {

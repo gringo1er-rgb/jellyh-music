@@ -228,6 +228,17 @@ final class Jellyfin {
         json(enabled ? "POST" : "DELETE", "/UserFavoriteItems/" + Uri.encode(id) + query("userId", user), null);
     }
 
+    /** Droit de télécharger d’un titre précis, quand la liste ou la file mémorisée ne le connaît pas. */
+    boolean downloadRight(String id) throws Exception {
+        JSONArray items = json("GET", "/Items" + query("ids", id, "userId", user, "recursive", "true",
+                "includeItemTypes", "Audio", "fields", "CanDownload"), null).optJSONArray("Items");
+        if (items != null) for (int i = 0; i < items.length(); i++) {
+            JSONObject row = items.optJSONObject(i);
+            if (row != null && id.equals(row.optString("Id"))) return row.optBoolean("CanDownload", false);
+        }
+        return false;
+    }
+
     boolean isFavoriteTrack(String id) throws Exception {
         JSONArray items = json("GET", "/Items" + query("ids", id, "userId", user, "recursive", "true",
                 "includeItemTypes", "Audio", "enableUserData", "true"), null).optJSONArray("Items");

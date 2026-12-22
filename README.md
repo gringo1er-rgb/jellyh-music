@@ -2,7 +2,11 @@
 
 Application Android native de la famille JellyH, réservée à la musique. Elle s’installe à côté de JellyH sans modifier l’application ni le serveur. Elle nécessite un compte sur un serveur Jellyfin.
 
-**[Télécharger l’APK 0.5.1](https://github.com/gringo1er-rgb/jellyh-music/releases/download/v0.5.1/JellyH-Music-0.5.1.apk)** · [Toutes les versions](https://github.com/gringo1er-rgb/jellyh-music/releases)
+**[Télécharger l’APK 0.5.2](https://github.com/gringo1er-rgb/jellyh-music/releases/download/v0.5.2/JellyH-Music-0.5.2.apk)** · [Toutes les versions](https://github.com/gringo1er-rgb/jellyh-music/releases)
+
+## Version 0.5.2
+
+- Correction du bouton de téléchargement du lecteur : il pouvait rester masqué après une reprise de lecture, parce que la file mémorisée par une version précédente ne contenait pas (ou contenait un « non autorisé » hérité) le droit de télécharger du titre. L’application relit désormais ce droit auprès de Jellyfin à la demande.
 
 ## Version 0.5.1
 
