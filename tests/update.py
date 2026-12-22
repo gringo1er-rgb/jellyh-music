@@ -2,14 +2,17 @@
 """Black-box feature checks against a disposable Jellyfin fixture and Android emulator."""
 import json, os, re, sys, time, urllib.request
 from smoke import APP, adb, find, tap, media_playing, tree, enter
+from smoke import login
 
 
 def start():
     adb('shell', 'am', 'start', '-W', '-n', APP + '/.MusicActivity')
-    find('version ' + os.environ.get('JHM_TEST_VERSION', '0.4.4'), wait=7)
+    find('version ' + os.environ.get('JHM_TEST_VERSION', '0.5.0'), wait=7)
 
 
 def timer():
+    login()
+    tap('Titres')
     tap('Minuterie', wait=7)
     tap('Annuler')
     tap('01 Horizon')
@@ -39,6 +42,7 @@ def timer():
 
 
 def startup():
+    login()
     adb('shell', 'am', 'force-stop', APP)
     start()
     find('01 Horizon')

@@ -145,8 +145,8 @@ final class Jellyfin {
         int code = r.code(); r.close();
         if (code == 401) throw new HttpFailure(code, token.isEmpty() ? "Identifiants refusés par Jellyfin." : "Session expirée. Reconnectez-vous dans les réglages.");
         if (code == 403) throw new HttpFailure(code, "Ce compte Jellyfin n’a pas l’autorisation requise.");
-        if (code >= 300 && code < 400) throw new IOException("Le serveur redirige la requête. Saisissez son adresse finale.");
-        throw new IOException("Jellyfin a répondu avec l’erreur " + code + ".");
+        if (code >= 300 && code < 400) throw new HttpFailure(code, "Le serveur redirige la requête. Saisissez son adresse finale.");
+        throw new HttpFailure(code, "Jellyfin a répondu avec l’erreur " + code + ".");
     }
 
     private JSONObject json(String method, String path, JSONObject body) throws Exception {
@@ -238,6 +238,33 @@ final class Jellyfin {
             if (info != null && !info.isNull("IsFavorite")) return info.getBoolean("IsFavorite");
         }
         throw new IOException("État du favori indisponible sur Jellyfin.");
+    }
+
+    /** Paroles du titre : lignes horodatées (.lrc ou fournisseur) ou simple texte (paroles intégrées). */
+    java.util.List<Lyric> lyrics(String itemId) throws Exception {
+        try {
+            JSONObject data = json("GET", "/Audio/" + Uri.encode(itemId) + "/Lyrics" + query("userId", user), null);
+            JSONArray rows = data.optJSONArray("Lyrics");
+            ArrayList<Lyric> lines = new ArrayList<>();
+            for (int i = 0; rows != null && i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                if (row == null) continue;
+                String text = row.optString("Text", "").trim();
+                if (text.isEmpty()) continue;
+                long start = row.isNull("Start") ? -1 : Math.max(0, row.optLong("Start") / 10_000);
+                lines.add(new Lyric(text, start));
+            }
+            return lines;
+        } catch (HttpFailure e) {
+            if (e.status == 404) return null;
+            throw e;
+        }
+    }
+
+    static final class Lyric {
+        final String text; final long start;
+        Lyric(String text, long start) { this.text = text; this.start = start; }
+        boolean timed() { return start >= 0; }
     }
 
     private Item findAudio(String id) throws Exception {

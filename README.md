@@ -2,7 +2,14 @@
 
 Application Android native de la famille JellyH, réservée à la musique. Elle s’installe à côté de JellyH sans modifier l’application ni le serveur. Elle nécessite un compte sur un serveur Jellyfin.
 
-**[Télécharger l’APK 0.4.4](https://github.com/gringo1er-rgb/jellyh-music/releases/download/v0.4.4/JellyH-Music-0.4.4.apk)** · [Toutes les versions](https://github.com/gringo1er-rgb/jellyh-music/releases)
+**[Télécharger l’APK 0.5.0](https://github.com/gringo1er-rgb/jellyh-music/releases/download/v0.5.0/JellyH-Music-0.5.0.apk)** · [Toutes les versions](https://github.com/gringo1er-rgb/jellyh-music/releases)
+
+## Version 0.5.0
+
+- **Mode karaoké** : bouton **Paroles** sur l’écran de lecture. Les paroles affichées par Jellyfin (fichier `.lrc` horodaté, paroles intégrées au fichier ou fournisseur de paroles) s’ouvrent dans un écran dédié, sans interrompre la musique.
+- Quand les paroles sont horodatées, la ligne en cours est **surlignée** et l’écran **défile automatiquement**. Touchez une ligne pour reprendre la chanson à ce moment-là.
+- Sans horodatage, les paroles restent affichées et lisibles, sans surlignage.
+- Les paroles des morceaux téléchargés sont mises en cache : le karaoké fonctionne aussi **hors ligne**.
 
 ## Version 0.4.4
 
@@ -70,3 +77,5 @@ Installer l’APK sur l’émulateur puis exécuter `tests/smoke.py` avec `JHM_T
 `tests/shuffle_queue.py` compare l’ordre affiché par la file en mode Random avec les pistes réellement jouées par la commande « suivante », puis le vérifie après relance. Utiliser un émulateur 720 × 1280 à 320 dpi et quatre titres : `01 Horizon`, `02 Orbite`, `03 Aurore`, `04 Zénith`.
 
 `tests/favorite_player.py app` et `tests/favorite_player.py system` vérifient les changements de favori auprès du serveur de test. Pour `system`, activer l’écran de verrouillage sans code sur l’émulateur de test, avec `adb shell locksettings set-disabled false`.
+
+`tests/lyrics.py` vérifie le karaoké (`timed`, `plain`, `none`, `offline`). Préparer sur le serveur jetable : un MP3 dont le nom de base porte un sidecar `.lrc` horodaté, une copie de ce MP3 sans sidecar (paroles intégrées seules) et un titre sans paroles.

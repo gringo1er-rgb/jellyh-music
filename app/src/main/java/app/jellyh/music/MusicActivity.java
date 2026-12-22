@@ -91,6 +91,9 @@ public final class MusicActivity extends Activity {
     private boolean rightsKnown, rightsPending;
     private long playbackRequest;
     private boolean homePlayPending;
+    private Runnable pendingPlay;
+    private final ArrayList<TextView> lyricRows = new ArrayList<>();
+    private int lyricIndex = -1;
 
     private static final class Screen {
         final String kind; final Jellyfin.Item item;
@@ -101,6 +104,10 @@ public final class MusicActivity extends Activity {
         int offset, scrollY, generation;
         boolean loading, loaded, more;
         String error;
+        final ArrayList<Jellyfin.Lyric> lyricLines = new ArrayList<>();
+        boolean lyricsLoading, lyricsTimed;
+        boolean lyricsAttempted;
+        String lyricsError;
         Screen(String kind) { this(kind, null); }
         Screen(String kind, Jellyfin.Item item) { this.kind = kind; this.item = item; }
     }
@@ -142,13 +149,14 @@ public final class MusicActivity extends Activity {
             boolean changed = events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) || events.contains(Player.EVENT_TIMELINE_CHANGED);
             boolean orderChanged = events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED) || events.contains(Player.EVENT_REPEAT_MODE_CHANGED);
             if ((changed || orderChanged) && (view.kind.equals("player") || view.kind.equals("queue"))) render();
+            else if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) && view.kind.equals("lyrics")) { open(new Screen("lyrics", current())); return; }
             else { updateMini(changed); syncPlayback(); }
         }
         @Override public void onPlayerError(PlaybackException error) { toast("Lecture impossible. Vérifiez le réseau ou le format du morceau."); }
     };
 
     private final Runnable ticker = new Runnable() {
-        @Override public void run() { syncPlayback(); main.postDelayed(this, 1500); }
+        @Override public void run() { syncPlayback(); main.postDelayed(this, view != null && view.kind.equals("lyrics") ? 300 : 1500); }
     };
     @Override protected void onStart() { super.onStart(); main.post(ticker); }
     @Override protected void onResume() { super.onResume(); refreshRights(); }
@@ -306,7 +314,7 @@ public final class MusicActivity extends Activity {
 
     private void bottom(Screen s) {
         miniSlot = column(); full(root, miniSlot);
-        if (s.kind.equals("player") || s.kind.equals("queue")) return;
+        if (s.kind.equals("player") || s.kind.equals("queue") || s.kind.equals("lyrics")) return;
         LinearLayout bar = row(); pad(bar, 12, 4, 12, 7); bar.setBackgroundColor(SURFACE);
         nav(bar, "▤", "Bibliothèque", "library", s.kind.equals("library") || s.kind.equals("detail"));
         nav(bar, "⌕", "Recherche", "search", s.kind.equals("search"));
@@ -327,6 +335,7 @@ public final class MusicActivity extends Activity {
             case "settings": settings(); break;
             case "player": playerScreen(); break;
             case "queue": queueScreen(); break;
+            case "lyrics": lyricsScreen(s); break;
             case "search": searchScreen(s); break;
             case "offline": offlineScreen(s); break;
             case "detail": detailScreen(s); break;
@@ -704,6 +713,13 @@ public final class MusicActivity extends Activity {
     private void play(List<Jellyfin.Item> tracks, int position, boolean random, boolean offline) {
         if (tracks.isEmpty()) { toast("Aucun morceau à lire."); return; }
         if (player == null) { toast("Le lecteur démarre. Réessayez dans un instant."); return; }
+        // Une sélection explicite pendant la restauration de la file mémorisée doit primer, pas être écrasée.
+        if (MusicService.restoringQueue()) {
+            ArrayList<Jellyfin.Item> copy = new ArrayList<>(tracks);
+            pendingPlay = () -> play(copy, position, random, offline);
+            return;
+        }
+        pendingPlay = null;
         homePlayPending = false;
         playbackRequest++;
         ArrayList<Jellyfin.Item> ordered = new ArrayList<>(tracks);
@@ -756,6 +772,7 @@ public final class MusicActivity extends Activity {
                     }
                 });
                 if (permitted) store.saveArt(server, i);
+                if (permitted) store.saveLyrics(server, i);
             }
             final String result = failure.isEmpty() ? (saved == 1 ? "Morceau disponible hors ligne." : saved + " morceaux disponibles hors ligne.")
                     : saved + "/" + pending.size() + " enregistré(s). " + failure;
@@ -869,7 +886,93 @@ public final class MusicActivity extends Activity {
             player.setRepeatMode(switch (player.getRepeatMode()) { case Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL; case Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE; default -> Player.REPEAT_MODE_OFF; }); render();
         }), 1, 7);
         full(body, aux); gap(body, 8);
-        full(body, button("File d’attente", null, false, () -> open(new Screen("queue")))); syncPlayback();
+        LinearLayout secondaries = row();
+        inline(secondaries, button("Paroles", "Paroles", false, () -> open(new Screen("lyrics", item))), 1, 0);
+        inline(secondaries, button("File d’attente", null, false, () -> open(new Screen("queue"))), 1, 7);
+        full(body, secondaries); syncPlayback();
+    }
+
+    private void lyricsScreen(Screen s) {
+        Jellyfin.Item item = current();
+        if (item == null) { heading(body, "Paroles", ""); info(body, "Aucun titre en cours de lecture."); return; }
+        heading(body, "Paroles", item.title + (item.artist.isEmpty() ? "" : " · " + item.artist));
+        if (s.lyricsLoading) { info(body, "Chargement des paroles…"); return; }
+        if (!s.lyricsAttempted) { s.lyricsAttempted = true; loadLyrics(s); return; }
+        if (s.lyricLines.isEmpty()) {
+            info(body, s.lyricsError != null ? s.lyricsError : "Aucune parole disponible pour ce titre.");
+            if (s.lyricsError != null) { gap(body, 6); full(body, button("Réessayer", null, false, () -> loadLyrics(s))); }
+            return;
+        }
+        full(body, label(s.lyricsTimed ? "Surlignage automatique · touchez une ligne pour y aller" : "Paroles non horodatées", 12, DIM, false));
+        gap(body, 10);
+        lyricRows.clear(); lyricIndex = -1;
+        for (int i = 0; i < s.lyricLines.size(); i++) lyricRow(s, i);
+        updateLyricHighlight(true);
+    }
+
+    private void lyricRow(Screen s, int index) {
+        Jellyfin.Lyric line = s.lyricLines.get(index);
+        TextView row = label(line.text, 17, DIM, false);
+        row.setTag(line.text);
+        pad(row, 10, 9, 10, 9);
+        row.setContentDescription("Parole " + (index + 1) + " : " + line.text);
+        if (s.lyricsTimed) {
+            action(row, SURFACE, 12, 0, () -> {
+                if (player == null) return;
+                player.seekTo(line.start);
+                resumePlayer();
+                updateLyricHighlight(true);
+            });
+        }
+        full(body, row); lyricRows.add(row); gap(body, 3);
+    }
+
+    private void loadLyrics(Screen s) {
+        Jellyfin server = api; Downloads store = downloads; Jellyfin.Item item = current();
+        if (server == null || item == null) return;
+        String id = item.id;
+        s.lyricsLoading = true; s.lyricsError = null; render();
+        async(work, () -> {
+            List<Jellyfin.Lyric> lines = null;
+            try { lines = server.lyrics(id); } catch (Exception ignored) { /* hors ligne ou absence de paroles */ }
+            if (lines == null || lines.isEmpty()) return store.readLyrics(id);
+            if (store.has(id)) store.saveLyrics(server, item);
+            return lines;
+        }, lines -> {
+            if (api != server || view != s) return;
+            s.lyricsLoading = false; s.lyricLines.clear(); s.lyricLines.addAll(lines);
+            s.lyricsTimed = !lines.isEmpty() && lines.get(0).timed();
+            render();
+        }, error -> {
+            if (api != server || view != s) return;
+            s.lyricsLoading = false; s.lyricsError = errorText(error); render();
+        });
+    }
+
+    private void updateLyricHighlight(boolean force) {
+        if (view == null || !view.kind.equals("lyrics") || lyricRows.isEmpty()) return;
+        Screen s = view;
+        if (!s.lyricsTimed) {
+            if (force) for (TextView row : lyricRows) { row.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL)); row.setTextColor(TEXT); }
+            return;
+        }
+        long position = player == null ? 0 : player.getCurrentPosition();
+        int active = -1;
+        for (int i = 0; i < s.lyricLines.size(); i++) { if (s.lyricLines.get(i).start <= position) active = i; else break; }
+        if (active < 0) active = 0;
+        if (!force && active == lyricIndex) return;
+        lyricIndex = active;
+        for (int i = 0; i < lyricRows.size(); i++) {
+            TextView row = lyricRows.get(i);
+            String plain = String.valueOf(row.getTag());
+            boolean now = i == active;
+            row.setText(now ? "▶  " + plain : plain);
+            row.setTextColor(now ? TEXT : DIM);
+            row.setTypeface(Typeface.create("sans-serif", now ? Typeface.BOLD : Typeface.NORMAL));
+            row.setTextSize(now ? 19 : 16);
+        }
+        TextView target = lyricRows.get(active);
+        target.post(() -> { if (scroll != null && target.isShown()) scroll.smoothScrollTo(0, Math.max(0, target.getTop() - dp(130))); });
     }
     private void syncHeart() {
         if (playerHeart == null || player == null) return;
@@ -949,9 +1052,13 @@ public final class MusicActivity extends Activity {
         syncTimer();
         syncHomePlay();
         if (player == null) return;
+        updateLyricHighlight(false);
         if (homePlayPending && api != null && !MusicService.restoringQueue()) {
             homePlayPending = false;
             if (view != null && view.kind.equals("library")) playFromHome();
+        }
+        if (pendingPlay != null && !MusicService.restoringQueue()) {
+            Runnable request = pendingPlay; pendingPlay = null; request.run();
         }
         if (toggle != null) {
             boolean playing = player.getPlayWhenReady() && player.getPlaybackState() != Player.STATE_ENDED && player.getPlayerError() == null;

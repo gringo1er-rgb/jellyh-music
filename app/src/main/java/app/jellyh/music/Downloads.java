@@ -12,6 +12,7 @@ import android.util.AtomicFile;
 import android.util.Base64;
 import android.webkit.MimeTypeMap;
 import org.json.JSONObject;
+import org.json.JSONArray;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -156,6 +157,30 @@ final class Downloads {
             byte[] data = api.cover(item.artId, item.artTag, 640);
             if (has(item.id)) writeAtomically(file, data);
         } catch (Exception ignored) { /* Artwork is optional. */ }
+    }
+
+    /** Les paroles sont mises en cache avec le morceau pour rester lisibles sans serveur. */
+    void saveLyrics(Jellyfin api, Jellyfin.Item item) {
+        if (!has(item.id) || path(item.id, ".lyrics.json").isFile()) return;
+        try {
+            List<Jellyfin.Lyric> lines = api.lyrics(item.id);
+            if (lines == null || lines.isEmpty()) return;
+            JSONArray array = new JSONArray();
+            for (Jellyfin.Lyric line : lines) array.put(new JSONObject().put("text", line.text).put("start", line.start));
+            writeAtomically(path(item.id, ".lyrics.json"), new JSONObject().put("lines", array).toString().getBytes(StandardCharsets.UTF_8));
+        } catch (Exception ignored) { /* Les paroles restent optionnelles. */ }
+    }
+
+    List<Jellyfin.Lyric> readLyrics(String id) {
+        try {
+            JSONArray array = new JSONObject(new String(new AtomicFile(path(id, ".lyrics.json")).readFully(), StandardCharsets.UTF_8)).getJSONArray("lines");
+            ArrayList<Jellyfin.Lyric> lines = new ArrayList<>();
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject row = array.optJSONObject(i);
+                if (row != null) lines.add(new Jellyfin.Lyric(row.getString("text"), row.getLong("start")));
+            }
+            return lines;
+        } catch (Exception e) { return List.of(); }
     }
 
     private static void writeAtomically(File file, byte[] data) throws IOException {

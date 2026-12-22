@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check that the Android queue matches the actual Media3 next-track order."""
 import re, sys, time
-from smoke import APP, adb, find, tap, tree
+from smoke import APP, adb, find, tap, tree, login
 from resume_queue import state
 
 TRACKS = ['01 Horizon', '02 Orbite', '03 Aurore', '04 Zénith']
@@ -43,6 +43,7 @@ def open_queue():
 
 
 def scenario():
+    login()
     tap('Titres')
     tap('02 Orbite')
     state('02 Orbite', queue=4)
