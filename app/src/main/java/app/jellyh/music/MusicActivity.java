@@ -80,6 +80,7 @@ public final class MusicActivity extends Activity {
     private TextView toggle, time, timerButton;
     private TextView homePlay;
     private TextView playerHeart;
+    private TextView playerDownload;
     private SeekBar seek;
     private boolean seeking, showPlayerOnStart;
     private Screen view;
@@ -217,6 +218,7 @@ public final class MusicActivity extends Activity {
     private void startRoot() {
         miniSlot = null; miniItem = null; toggle = null; seek = null; time = null; timerButton = null;
         homePlay = null; playerHeart = null; seeking = false;
+        playerDownload = null;
         root = column(); root.setBackgroundColor(BG); root.setFocusableInTouchMode(true);
         setContentView(root);
     }
@@ -768,6 +770,7 @@ public final class MusicActivity extends Activity {
                     if (api == server) {
                         downloading.remove(i.id);
                         if (view != null && (view.kind.equals("detail") || view.kind.equals("library") || view.kind.equals("search"))) renderResults(view);
+                        if (view != null && view.kind.equals("player")) syncPlayerDownload();
                         if (view != null && view.kind.equals("offline")) loadOffline(view);
                     }
                 });
@@ -787,7 +790,9 @@ public final class MusicActivity extends Activity {
                     Downloads store = downloads;
                     async(saves, () -> { store.remove(item.id); return true; }, done -> {
                         if (downloads != store || view != s) return;
-                        if (s.kind.equals("offline")) loadOffline(s); else renderResults(s);
+                        if (s.kind.equals("offline")) loadOffline(s);
+                        else if (s.kind.equals("player")) syncPlayerDownload();
+                        else renderResults(s);
                     }, e -> toast(errorText(e)));
                 }).show();
     }
@@ -853,6 +858,9 @@ public final class MusicActivity extends Activity {
         inline(titleRow, title, 1, 0);
         playerHeart = smallButton("♡", PlaybackFavorites.ADD_LABEL, this::togglePlayerHeart);
         fixed(titleRow, playerHeart, 48, 48, 8);
+        playerDownload = smallButton("↓", "Télécharger", this::togglePlayerDownload);
+        fixed(titleRow, playerDownload, 48, 48, 4);
+        syncPlayerDownload();
         full(body, titleRow); syncHeart();
         if (data.artist != null) full(body, label(data.artist, 15, DIM, false));
         if (data.albumTitle != null && data.albumTitle.length() > 0) full(body, label(data.albumTitle, 13, DIM, false));
@@ -974,6 +982,31 @@ public final class MusicActivity extends Activity {
         TextView target = lyricRows.get(active);
         target.post(() -> { if (scroll != null && target.isShown()) scroll.smoothScrollTo(0, Math.max(0, target.getTop() - dp(130))); });
     }
+    private void syncPlayerDownload() {
+        if (playerDownload == null || api == null || downloads == null) return;
+        Jellyfin.Item item = current();
+        if (item == null) { playerDownload.setVisibility(View.GONE); return; }
+        boolean local = downloads.has(item.id), busy = downloading.contains(item.id);
+        if (!local && !busy && !(api.downloadsAllowed && item.canDownload)) { playerDownload.setVisibility(View.GONE); return; }
+        playerDownload.setVisibility(View.VISIBLE);
+        String label = downloadLabel(item, local, busy);
+        if (!TextUtils.equals(playerDownload.getContentDescription(), label)) {
+            playerDownload.setText(local ? "✓" : busy ? "…" : "↓");
+            playerDownload.setContentDescription(label);
+        }
+        playerDownload.setTextColor(local ? ACCENT : TEXT);
+        playerDownload.setEnabled(!busy);
+        playerDownload.setTag(item);
+    }
+
+    private void togglePlayerDownload() {
+        Object tag = playerDownload == null ? null : playerDownload.getTag();
+        if (!(tag instanceof Jellyfin.Item)) return;
+        Jellyfin.Item item = (Jellyfin.Item) tag;
+        if (downloads.has(item.id)) askRemove(view, item);
+        else if (!downloading.contains(item.id)) saveTracks(java.util.Collections.singletonList(item), view);
+    }
+
     private void syncHeart() {
         if (playerHeart == null || player == null) return;
         MediaItem current = player.getCurrentMediaItem();
@@ -1051,6 +1084,7 @@ public final class MusicActivity extends Activity {
     private void syncPlayback() {
         syncTimer();
         syncHomePlay();
+        syncPlayerDownload();
         if (player == null) return;
         updateLyricHighlight(false);
         if (homePlayPending && api != null && !MusicService.restoringQueue()) {

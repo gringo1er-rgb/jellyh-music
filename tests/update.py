@@ -7,7 +7,7 @@ from smoke import login
 
 def start():
     adb('shell', 'am', 'start', '-W', '-n', APP + '/.MusicActivity')
-    find('version ' + os.environ.get('JHM_TEST_VERSION', '0.5.0'), wait=7)
+    find('version ' + os.environ.get('JHM_TEST_VERSION', '0.5.1'), wait=7)
 
 
 def timer():

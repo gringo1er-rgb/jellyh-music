@@ -17,6 +17,7 @@ final class PlaybackTrack {
 
     JSONObject encode() throws JSONException {
         return new JSONObject().put("Id", item.id).put("Name", item.title).put("Type", "Audio")
+                .put("CanDownload", item.canDownload)
                 .put("Album", item.album).put("AlbumArtist", item.artist)
                 .put("RunTimeTicks", item.duration * 10_000).put("SavedArtId", item.artId)
                 .put("SavedArtTag", item.artTag).put("OfflineOnly", offlineOnly);
