@@ -42,7 +42,7 @@ def scenario():
     tap('Ouvrir le lecteur')
     find('Supprimer le téléchargement : 01 Horizon', wait=7)
     tap('Supprimer le téléchargement : 01 Horizon')
-    tap('Supprimer définitivement')
+    tap('Supprimer')
     find('Télécharger : 01 Horizon', wait=10)
     print('OK bouton de téléchargement du lecteur : téléchargement, état après relance et suppression', flush=True)
 
