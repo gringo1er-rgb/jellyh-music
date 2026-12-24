@@ -2,7 +2,15 @@
 
 Application Android native de la famille JellyH, réservée à la musique. Elle s’installe à côté de JellyH sans modifier l’application ni le serveur. Elle nécessite un compte sur un serveur Jellyfin.
 
-**[Télécharger l’APK 0.5.2](https://github.com/gringo1er-rgb/jellyh-music/releases/download/v0.5.2/JellyH-Music-0.5.2.apk)** · [Toutes les versions](https://github.com/gringo1er-rgb/jellyh-music/releases)
+**[Télécharger l’APK 0.6.0](https://github.com/gringo1er-rgb/jellyh-music/releases/download/v0.6.0/JellyH-Music-0.6.0.apk)** · [Toutes les versions](https://github.com/gringo1er-rgb/jellyh-music/releases)
+
+## Version 0.6.0
+
+- **Refonte moderne de l’interface en Jetpack Compose + Material 3** : thème *Obsidian Pulse* inspiré du logo cyan-violet sur noir profond, icônes vectorielles Material Rounded et transitions fluides (*edge-to-edge*).
+- **Lecteur immersif à halo dynamique** : la teinte dominante de la pochette en cours colore subtilement l’arrière-plan du lecteur, de la fiche album et du mode karaoké. Bouton Lecture/Pause circulaire en dégradé cyan-violet, animation légère de la pochette et curseur Material 3.
+- **Mini-lecteur flottant** : carte arrondie au-dessus de la barre de navigation avec barre de progression en temps réel.
+- **Bibliothèque et navigation épurées** : filtres et tris en pilules compactes, indicateur visuel du titre en cours dans les listes et la file d’attente, feuilles modales Material 3 pour la minuterie de sommeil, la tuile de démarrage et les actions sur les titres.
+- **100 % compatible** avec le moteur Media3, Jellyfin, les téléchargements hors ligne, le mode karaoké et les préférences existantes.
 
 ## Version 0.5.2
 
